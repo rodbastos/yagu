@@ -40,4 +40,6 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
 
       - name: Deploy (functions + hosting + firestore)
+        env:
+          EVOLUTION_INSTANCE: yagu
         run: npx firebase-tools@latest deploy --project ${{ vars.FIREBASE_PROJECT_ID }} --only functions,hosting,firestore --non-interactive
