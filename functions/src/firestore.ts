@@ -182,50 +182,105 @@ export function clearConfigCache(): void {
 }
 
 // ---------------------------------------------------------------------------
+// Telefones
+// ---------------------------------------------------------------------------
+
+/**
+ * Normaliza um telefone para "somente dígitos com DDI" — assume +55 (Brasil)
+ * quando vem só DDD+número (10-11 dígitos). Números já com DDI passam intactos.
+ */
+export function normalizarTelefone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length >= 10 && digits.length <= 11) return `55${digits}`;
+  return digits;
+}
+
+/**
+ * Variações de um telefone aceitas na busca: com e sem o DDI 55.
+ * Cobre cadastros antigos gravados sem o código do país.
+ */
+export function variantesTelefone(telefone: string): string[] {
+  const digits = telefone.replace(/\D/g, '');
+  const variantes = new Set([digits]);
+  if (digits.startsWith('55') && digits.length >= 12 && digits.length <= 14) {
+    variantes.add(digits.slice(2));
+  } else if (digits.length >= 10 && digits.length <= 11) {
+    variantes.add(`55${digits}`);
+  }
+  return [...variantes];
+}
+
+// ---------------------------------------------------------------------------
 // Helpers de leitura
 // ---------------------------------------------------------------------------
 
 export async function findResponsavelByTelefone(
   telefone: string,
 ): Promise<(Responsavel & { id: string }) | null> {
-  const snap = await db
-    .collection('responsaveis')
-    .where('telefone', '==', telefone)
-    .limit(1)
-    .get();
-  if (snap.empty) return null;
-  const doc = snap.docs[0];
-  return { id: doc.id, ...(doc.data() as Responsavel) };
+  for (const tel of variantesTelefone(telefone)) {
+    const snap = await db
+      .collection('responsaveis')
+      .where('telefone', '==', tel)
+      .limit(1)
+      .get();
+    if (!snap.empty) {
+      const doc = snap.docs[0];
+      return { id: doc.id, ...(doc.data() as Responsavel) };
+    }
+  }
+  return null;
 }
 
-/** Busca responsável pelo telefone; cria o doc se não existir. Retorna o id. */
+/** Marca interessados em aberto desse telefone como CONVERTIDO (dedup do funil). */
+export async function marcarInteressadoConvertido(telefone: string): Promise<void> {
+  for (const tel of variantesTelefone(telefone)) {
+    const snap = await db.collection('interessados').where('telefone', '==', tel).get();
+    const abertos = snap.docs.filter((d) =>
+      ['NOVO', 'CONTATADO'].includes((d.data() as Interessado).status),
+    );
+    await Promise.all(abertos.map((d) => d.ref.update({ status: 'CONVERTIDO' })));
+  }
+}
+
+/**
+ * Busca responsável pelo telefone (com e sem DDI 55); cria o doc se não
+ * existir e já sai com o telefone normalizado. Retorna o id.
+ */
 export async function findOrCreateResponsavel(
   telefone: string,
   nome: string,
 ): Promise<string> {
-  const tel = telefone.replace(/\D/g, '');
-  const snap = await db
-    .collection('responsaveis')
-    .where('telefone', '==', tel)
-    .limit(1)
-    .get();
-  if (!snap.empty) return snap.docs[0].id;
+  const tel = normalizarTelefone(telefone);
+  const existente = await findResponsavelByTelefone(tel);
+  if (existente) {
+    // Repara cadastros antigos gravados sem o DDI.
+    if (existente.telefone !== tel) {
+      await db.collection('responsaveis').doc(existente.id).update({ telefone: tel });
+    }
+    await marcarInteressadoConvertido(tel);
+    return existente.id;
+  }
   const ref = await db.collection('responsaveis').add({ nome, telefone: tel, isChefe: false });
+  await marcarInteressadoConvertido(tel);
   return ref.id;
 }
 
 export async function findInscritoByTelefone(
   telefone: string,
 ): Promise<(Inscrito & { id: string }) | null> {
-  const snap = await db
-    .collection('inscritos')
-    .where('telefone', '==', telefone)
-    .where('ativo', '==', true)
-    .limit(1)
-    .get();
-  if (snap.empty) return null;
-  const doc = snap.docs[0];
-  return { id: doc.id, ...(doc.data() as Inscrito) };
+  for (const tel of variantesTelefone(telefone)) {
+    const snap = await db
+      .collection('inscritos')
+      .where('telefone', '==', tel)
+      .where('ativo', '==', true)
+      .limit(1)
+      .get();
+    if (!snap.empty) {
+      const doc = snap.docs[0];
+      return { id: doc.id, ...(doc.data() as Inscrito) };
+    }
+  }
+  return null;
 }
 
 export async function inscritosDoResponsavel(

@@ -4,11 +4,13 @@ import { onTaskDispatched } from 'firebase-functions/v2/tasks';
 import { REGION, SECRETS } from '../config';
 import { sendImage, sendText } from '../whatsapp/evolutionClient';
 import { appendSent } from '../agent/history';
+import { normalizarTelefone } from '../firestore';
 
-/** Chave da sessão do destinatário: telefone (dígitos) ou Jid do grupo. */
+/** Chave da sessão do destinatário: telefone (dígitos com DDI) ou Jid do grupo. */
 function sessaoDestinatario(to: string): string | null {
   if (to.endsWith('@g.us')) return to;
-  return to.split('@')[0].replace(/\D/g, '') || null;
+  const digits = to.split('@')[0].replace(/\D/g, '');
+  return digits ? normalizarTelefone(digits) : null;
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   Evento,
   findOrCreateResponsavel,
   Inscrito,
+  normalizarTelefone,
   nomeMatch,
   Responsavel,
   Timestamp,
@@ -34,7 +35,7 @@ export function escolherPagador(
   const ids = inscrito.responsavelIds ?? [];
   const rid = ids.find((id) => !isentos.has(id)) ?? ids[0];
   if (rid) return { tipo: 'responsavel', responsavelId: rid };
-  const tel = inscrito.telefone?.replace(/\D/g, '');
+  const tel = inscrito.telefone ? normalizarTelefone(inscrito.telefone) : '';
   return tel ? { tipo: 'autopagamento', telefone: tel } : { tipo: 'sem-pagador' };
 }
 
@@ -222,7 +223,7 @@ export async function adicionarChefes(
           chefeId: chefe.id,
           nomeConvidado: chefe.nome,
           responsavelId: chefe.id,
-          telefone: chefe.telefone.replace(/\D/g, ''),
+          telefone: normalizarTelefone(chefe.telefone),
           rsvp: 'PENDENTE',
           pagamento: evento.valor ? 'PENDENTE' : 'NAO_EXIGIDO',
           valor: evento.valor ?? null,

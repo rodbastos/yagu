@@ -34,7 +34,7 @@ describe('escolherPagador', () => {
 
   it('cai no autopagamento quando não há responsáveis e o jovem tem telefone', () => {
     const p = escolherPagador({ responsavelIds: [], telefone: '(11) 99999-0000' }, new Set());
-    expect(p).toEqual({ tipo: 'autopagamento', telefone: '11999990000' });
+    expect(p).toEqual({ tipo: 'autopagamento', telefone: '5511999990000' });
   });
 
   it('retorna sem-pagador quando não há responsáveis nem telefone', () => {

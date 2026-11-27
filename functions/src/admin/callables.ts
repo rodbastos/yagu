@@ -1,7 +1,7 @@
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { CallableRequest } from 'firebase-functions/v2/https';
 import { REGION, SECRETS } from '../config';
-import { db, findOrCreateResponsavel, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
+import { db, findOrCreateResponsavel, Inscrito, Mensalidade, normalizarTelefone, Responsavel, Timestamp } from '../firestore';
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import { adicionarChefes, adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
@@ -52,8 +52,8 @@ export const importInscritos = onCall(
 
     for (const [idx, linha] of linhas.entries()) {
       try {
-        const telResp = String(linha.telefoneResponsavel ?? '').replace(/\D/g, '');
-        const telInscrito = String(linha.telefoneInscrito ?? '').replace(/\D/g, '');
+        const telResp = normalizarTelefone(String(linha.telefoneResponsavel ?? ''));
+        const telInscrito = normalizarTelefone(String(linha.telefoneInscrito ?? ''));
         const validadeBruta = String(linha.validadeRegistro ?? '').trim();
         const validadeRegistro = validadeBruta ? parseDataRegistro(validadeBruta) : null;
         if (validadeBruta && !validadeRegistro) {

@@ -8,21 +8,41 @@ import { mensalidadesEmAberto } from '../payments/receipt';
 import { convitesDoResponsavel, titulosEventos } from '../payments/convites';
 import { appendHistory, loadHistory } from './history';
 
+/**
+ * Remove `undefined` recursivamente (arrays viram `null`) — o Firestore
+ * rejeita o valor e tool outputs deixam campos opcionais ausentes.
+ */
+function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((v) => (v === undefined ? null : stripUndefined(v)));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, stripUndefined(v)]),
+    );
+  }
+  return value;
+}
+
 /** Serializa mensagens genkit para JSON legível no log de turnos. */
 function serializeMessages(msgs: MessageData[]): unknown[] {
-  return msgs.map((m) => ({
-    role: m.role,
-    parts: (m.content ?? []).map((p) => {
-      if (p.text !== undefined) return { text: p.text };
-      if (p.toolRequest) {
-        return { toolRequest: { name: p.toolRequest.name, input: p.toolRequest.input } };
-      }
-      if (p.toolResponse) {
-        return { toolResponse: { name: p.toolResponse.name, output: p.toolResponse.output } };
-      }
-      return p;
+  return msgs.map((m) =>
+    stripUndefined({
+      role: m.role,
+      parts: (m.content ?? []).map((p) => {
+        if (p.text !== undefined) return { text: p.text };
+        if (p.toolRequest) {
+          return { toolRequest: { name: p.toolRequest.name, input: p.toolRequest.input } };
+        }
+        if (p.toolResponse) {
+          return { toolResponse: { name: p.toolResponse.name, output: p.toolResponse.output } };
+        }
+        return p;
+      }),
     }),
-  }));
+  );
 }
 
 /** Contexto extra injetado no system prompt conforme a persona. */

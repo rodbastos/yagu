@@ -8,6 +8,7 @@ import {
   getConfig,
   Inscrito,
   Mensalidade,
+  normalizarTelefone,
   Responsavel,
   Timestamp,
 } from '../firestore';
@@ -69,7 +70,7 @@ export const cobrancaMensal = onSchedule(
       let rid = ids.find((id) => !isentos.has(id));
       if (!rid && ids.length) continue; // todos os responsáveis são isentos
       if (!rid) {
-        const tel = i.telefone?.replace(/\D/g, '');
+        const tel = i.telefone ? normalizarTelefone(i.telefone) : undefined;
         if (!tel) {
           logger.warn(`cobrancaMensal: inscrito ${d.id} (${i.nome}) sem responsável e sem telefone — ignorado`);
           continue;

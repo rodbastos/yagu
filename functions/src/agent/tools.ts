@@ -7,12 +7,18 @@ import {
   db,
   Evento,
   findOrCreateResponsavel,
+  findResponsavelByTelefone,
   Inscrito,
+  Interessado,
+  marcarInteressadoConvertido,
   Mensalidade,
+  normalizarNome,
+  normalizarTelefone,
   nomeMatch,
   Persona,
   Responsavel,
   Timestamp,
+  variantesTelefone,
 } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import {
@@ -114,13 +120,7 @@ function consultarMensalidades(ctx: ToolContext) {
     async ({ competencia, telefoneResponsavel }) => {
       let responsavelId = ctx.responsavel?.id;
       if (isChefia && telefoneResponsavel) {
-        const tel = telefoneResponsavel.replace(/\D/g, '');
-        const snap = await db
-          .collection('responsaveis')
-          .where('telefone', '==', tel)
-          .limit(1)
-          .get();
-        responsavelId = snap.empty ? undefined : snap.docs[0].id;
+        responsavelId = (await findResponsavelByTelefone(telefoneResponsavel))?.id;
         if (!responsavelId) return { mensalidades: [] };
       }
       if (!responsavelId) return { mensalidades: [] };
@@ -283,13 +283,25 @@ function registrarInteresse(ctx: ToolContext) {
       outputSchema: z.object({ registrado: z.boolean() }),
     },
     async ({ nome, mensagem }) => {
-      await db.collection('interessados').add({
-        nome: nome ?? ctx.telefone,
-        telefone: ctx.telefone,
-        mensagem,
-        criadoEm: Timestamp.now(),
-        status: 'NOVO',
-      });
+      // Dedup por telefone: interessado em aberto é atualizado, não duplicado.
+      const snap = await db
+        .collection('interessados')
+        .where('telefone', '==', ctx.telefone)
+        .get();
+      const aberto = snap.docs.find((d) =>
+        ['NOVO', 'CONTATADO'].includes((d.data() as Interessado).status),
+      );
+      if (aberto) {
+        await aberto.ref.update({ ...(nome ? { nome } : {}), mensagem });
+      } else {
+        await db.collection('interessados').add({
+          nome: nome ?? ctx.telefone,
+          telefone: ctx.telefone,
+          mensagem,
+          criadoEm: Timestamp.now(),
+          status: 'NOVO',
+        });
+      }
       if (ctx.config.grupoChefiaJid) {
         await enqueueWhatsapp({
           to: ctx.config.grupoChefiaJid,
@@ -474,7 +486,9 @@ function cadastrarAdulto() {
         'Cadastra um adulto: chefe (acesso de chefia) ou responsável/pagador. Se o telefone já estiver cadastrado, retorna o cadastro existente sem alterar.',
       inputSchema: z.object({
         nome: z.string(),
-        telefone: z.string().describe('Telefone WhatsApp com DDD (pode vir formatado).'),
+        telefone: z
+          .string()
+          .describe('Telefone WhatsApp com DDD (pode vir formatado; DDI 55 é assumido quando ausente).'),
         isChefe: z
           .boolean()
           .describe('true = chefe do grupo (passa a falar com o bot como chefia); false = responsável.'),
@@ -491,13 +505,16 @@ function cadastrarAdulto() {
       }),
     },
     async (input) => {
-      const tel = input.telefone.replace(/\D/g, '');
-      const snap = await db
-        .collection('responsaveis')
-        .where('telefone', '==', tel)
-        .limit(1)
-        .get();
-      if (!snap.empty) return { adultoId: snap.docs[0].id, existente: true };
+      const tel = normalizarTelefone(input.telefone);
+      const existente = await findResponsavelByTelefone(tel);
+      if (existente) {
+        // Repara cadastros antigos gravados sem o DDI.
+        if (existente.telefone !== tel) {
+          await db.collection('responsaveis').doc(existente.id).update({ telefone: tel });
+        }
+        await marcarInteressadoConvertido(tel);
+        return { adultoId: existente.id, existente: true };
+      }
       const ref = await db.collection('responsaveis').add({
         nome: input.nome,
         telefone: tel,
@@ -505,6 +522,7 @@ function cadastrarAdulto() {
         ...(input.validadeRegistro ? { validadeRegistro: input.validadeRegistro } : {}),
         ...(input.isento ? { isento: true } : {}),
       });
+      await marcarInteressadoConvertido(tel);
       return { adultoId: ref.id, existente: false };
     },
   );
@@ -565,7 +583,7 @@ function enviarAviso(ctx: ToolContext) {
         return { destinatarios: 1 };
       }
       if (destino === 'telefone' && telefone) {
-        await enqueueWhatsapp({ to: telefone.replace(/\D/g, ''), kind: 'text', text: `📢 ${texto}` });
+        await enqueueWhatsapp({ to: normalizarTelefone(telefone), kind: 'text', text: `📢 ${texto}` });
         return { destinatarios: 1 };
       }
       if (destino === 'ramo' && ramo) {
@@ -607,10 +625,9 @@ function darBaixaMensalidade() {
       outputSchema: z.object({ baixada: z.boolean(), competencia: z.string().optional() }),
     },
     async ({ telefoneResponsavel, competencia }) => {
-      const tel = telefoneResponsavel.replace(/\D/g, '');
-      const resp = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
-      if (resp.empty) return { baixada: false };
-      const responsavelId = resp.docs[0].id;
+      const resp = await findResponsavelByTelefone(telefoneResponsavel);
+      if (!resp) return { baixada: false };
+      const responsavelId = resp.id;
 
       let docSnap: DocumentSnapshot | null = null;
       if (competencia) {
@@ -642,7 +659,7 @@ function cadastrarInscrito() {
     {
       name: 'cadastrarInscrito',
       description:
-        'Cadastra um jovem inscrito. Vincula o responsável pelo telefone (criando o cadastro se necessário); sem responsável, o jovem vira autopagador via telefoneInscrito.',
+        'Cadastra um jovem inscrito. Vincula o responsável pelo telefone (criando o cadastro se necessário); sem responsável, o jovem vira autopagador via telefoneInscrito. Se o jovem já estiver cadastrado (mesmo nome+ramo ou mesmo telefone), retorna o existente sem duplicar.',
       inputSchema: z.object({
         nome: z.string(),
         ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']),
@@ -666,18 +683,44 @@ function cadastrarInscrito() {
       outputSchema: z.object({
         inscritoId: z.string().optional(),
         responsavelId: z.string().optional(),
+        existente: z.boolean().optional().describe('true se o jovem já estava cadastrado.'),
         erro: z.string().optional(),
       }),
     },
     async (input) => {
-      const telResp = input.telefoneResponsavel?.replace(/\D/g, '');
-      const telInscrito = input.telefoneInscrito?.replace(/\D/g, '');
+      const telResp = input.telefoneResponsavel
+        ? normalizarTelefone(input.telefoneResponsavel)
+        : undefined;
+      const telInscrito = input.telefoneInscrito
+        ? normalizarTelefone(input.telefoneInscrito)
+        : undefined;
       if (!telResp && !telInscrito) {
         return { erro: 'Informe telefoneResponsavel ou telefoneInscrito.' };
       }
       const responsavelId = telResp
         ? await findOrCreateResponsavel(telResp, input.nomeResponsavel ?? 'Responsável')
         : undefined;
+      if (telInscrito) await marcarInteressadoConvertido(telInscrito);
+
+      // Dedup: jovem ativo com mesmo nome+ramo ou mesmo telefone → reaproveita.
+      const ativos = await db.collection('inscritos').where('ativo', '==', true).get();
+      const existente = ativos.docs.find((d) => {
+        const i = d.data() as Inscrito;
+        return (
+          (i.ramo === input.ramo && normalizarNome(i.nome) === normalizarNome(input.nome)) ||
+          (telInscrito && i.telefone && variantesTelefone(i.telefone).includes(telInscrito))
+        );
+      });
+      if (existente) {
+        const data = existente.data() as Inscrito;
+        const ids = new Set(data.responsavelIds ?? []);
+        if (responsavelId) ids.add(responsavelId);
+        if (ids.size > (data.responsavelIds ?? []).length) {
+          await existente.ref.update({ responsavelIds: [...ids] });
+        }
+        return { inscritoId: existente.id, responsavelId, existente: true };
+      }
+
       const ref = await db.collection('inscritos').add({
         nome: input.nome,
         ramo: input.ramo,
@@ -1276,11 +1319,10 @@ function darBaixaPagamentoEvento() {
       }),
     },
     async ({ telefoneResponsavel, nomeConvidado, evento }) => {
-      const tel = telefoneResponsavel.replace(/\D/g, '');
-      const resp = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
-      if (resp.empty) return { baixada: false, motivo: 'Responsável não encontrado.' };
+      const resp = await findResponsavelByTelefone(telefoneResponsavel);
+      if (!resp) return { baixada: false, motivo: 'Responsável não encontrado.' };
       const filtrados = await filtrarConvites(
-        (await convitesDoResponsavel(resp.docs[0].id)).filter((c) => c.pagamento === 'PENDENTE'),
+        (await convitesDoResponsavel(resp.id)).filter((c) => c.pagamento === 'PENDENTE'),
         { nomeConvidado, evento },
       );
       if (!filtrados.length) {
