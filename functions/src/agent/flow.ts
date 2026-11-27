@@ -3,40 +3,10 @@ import { ai, geminiFlash } from './genkit';
 import { resolvePersona, PersonaContext } from './personas';
 import { buildSystemPrompt } from './prompts';
 import { buildTools } from './tools';
-import {
-  ChatMessage,
-  db,
-  getConfig,
-  inscritosDoResponsavel,
-  Timestamp,
-  TurnoLog,
-} from '../firestore';
+import { db, getConfig, inscritosDoResponsavel, Timestamp, TurnoLog } from '../firestore';
 import { mensalidadesEmAberto } from '../payments/receipt';
 import { convitesDoResponsavel, titulosEventos } from '../payments/convites';
-
-const MAX_HISTORY = 10;
-
-async function loadHistory(telefone: string): Promise<ChatMessage[]> {
-  const snap = await db
-    .collection('sessoes_chat')
-    .doc(telefone)
-    .collection('mensagens')
-    .orderBy('timestamp', 'desc')
-    .limit(MAX_HISTORY)
-    .get();
-  return snap.docs.reverse().map((d) => d.data() as ChatMessage);
-}
-
-export async function appendHistory(telefone: string, userText: string, modelText: string): Promise<void> {
-  const msgs = db.collection('sessoes_chat').doc(telefone).collection('mensagens');
-  const batch = db.batch();
-  batch.set(msgs.doc(), { role: 'user', text: userText, timestamp: Timestamp.now() });
-  batch.set(msgs.doc(), { role: 'model', text: modelText, timestamp: Timestamp.now() });
-  // Mantém apenas as últimas MAX_HISTORY mensagens.
-  const old = await msgs.orderBy('timestamp', 'desc').offset(MAX_HISTORY).get();
-  old.docs.forEach((d) => batch.delete(d.ref));
-  await batch.commit();
-}
+import { appendHistory, loadHistory } from './history';
 
 /** Serializa mensagens genkit para JSON legível no log de turnos. */
 function serializeMessages(msgs: MessageData[]): unknown[] {
@@ -126,12 +96,16 @@ export const whatsappReplyFlow = ai.defineFlow(
   {
     name: 'whatsappReply',
     inputSchema: z.object({
-      /** Telefone do remetente (dígitos) — chave da sessão de chat. */
+      /** Telefone do remetente (dígitos) — identifica a persona. */
       telefone: z.string(),
+      /** Chave da sessão — telefone (DM) ou Jid do grupo. Default: telefone. */
+      sessaoId: z.string().optional(),
       /** JID para onde a resposta será enviada (telefone ou grupo). */
       replyTo: z.string(),
       text: z.string(),
       pushName: z.string().optional(),
+      /** Nome de quem falou, em sessões de grupo (vai como prefixo da mensagem). */
+      autor: z.string().optional(),
       /** Observação sobre mídia recebida (ex.: comprovante não identificado). */
       mediaNota: z.string().optional(),
     }),
@@ -141,7 +115,8 @@ export const whatsappReplyFlow = ai.defineFlow(
     const config = await getConfig();
     const pctx = await resolvePersona(input.telefone, config.atenderJovens, input.pushName);
 
-    const history = await loadHistory(input.telefone);
+    const sessaoId = input.sessaoId ?? input.telefone;
+    const history = await loadHistory(sessaoId);
     const extra = await buildExtraContext(pctx);
     const system = buildSystemPrompt(pctx.persona, {
       config,
@@ -157,18 +132,23 @@ export const whatsappReplyFlow = ai.defineFlow(
       config,
     });
 
-    const userText = input.mediaNota ? `${input.text}\n\n[obs: ${input.mediaNota}]` : input.text;
+    const baseText = input.mediaNota ? `${input.text}\n\n[obs: ${input.mediaNota}]` : input.text;
+    // Em sessão de grupo o autor prefixa a mensagem para o modelo saber quem falou.
+    const userText = input.autor ? `[${input.autor}] ${baseText}` : baseText;
 
     const messages: MessageData[] = [
       ...history.map(
-        (m): MessageData => ({ role: m.role as MessageData['role'], content: [{ text: m.text }] }),
+        (m): MessageData => ({
+          role: m.role as MessageData['role'],
+          content: [{ text: m.autor ? `[${m.autor}] ${m.text}` : m.text }],
+        }),
       ),
       { role: 'user', content: [{ text: userText }] },
     ];
 
     const turnoRef = db
       .collection('sessoes_chat')
-      .doc(input.telefone)
+      .doc(sessaoId)
       .collection('turnos')
       .doc();
     const turnoBase: Omit<TurnoLog, 'generated' | 'reply' | 'error'> = {
@@ -187,7 +167,7 @@ export const whatsappReplyFlow = ai.defineFlow(
         tools,
       });
       const reply = resp.text || 'Desculpe, não consegui processar sua mensagem. Pode repetir?';
-      await appendHistory(input.telefone, input.text, reply);
+      await appendHistory(sessaoId, input.text, reply, input.autor);
       // resp.messages ecoa [system?] + input + geradas — loga só as novas.
       const sysOffset = resp.messages[0]?.role === 'system' ? 1 : 0;
       await turnoRef.set({

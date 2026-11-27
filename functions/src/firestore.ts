@@ -110,6 +110,8 @@ export interface Interessado {
 export interface ChatMessage {
   role: 'user' | 'model';
   text: string;
+  /** Quem falou, em sessões de grupo (sessões de DM deixam vazio). */
+  autor?: string;
   timestamp: Timestamp;
 }
 

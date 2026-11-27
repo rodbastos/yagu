@@ -11,7 +11,8 @@ import {
 import { isGroupCommand, normalizeWebhookPayload, NormalizedMessage } from './normalize';
 import { getBase64FromMediaMessage, sendText } from './evolutionClient';
 import { ai, geminiFlash } from '../agent/genkit';
-import { appendHistory, whatsappReplyFlow } from '../agent/flow';
+import { whatsappReplyFlow } from '../agent/flow';
+import { appendHistory } from '../agent/history';
 import { analisarComprovante, darBaixaPorComprovante } from '../payments/receipt';
 import { darBaixaConvitePorComprovante } from '../payments/convites';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
@@ -159,6 +160,11 @@ export const evolutionWebhook = onRequest(
       return;
     }
 
+    // Sessão de chat: em grupo o histórico é do grupo (compartilhado entre os
+    // chefes que falam com o bot nele); em DM é o telefone do remetente.
+    const sessaoId = msg.isGroup ? msg.remoteJid : msg.senderTelefone;
+    let autor: string | undefined;
+
     try {
       const config = await getConfig();
       let text = msg.isGroup ? msg.text.replace(/^!\s*/, '') : msg.text;
@@ -170,6 +176,7 @@ export const evolutionWebhook = onRequest(
           res.status(200).send('ignored-not-chefe');
           return;
         }
+        autor = resp.nome;
       }
 
       // Jovem com atendimento desligado → resposta fixa, sem IA.
@@ -180,11 +187,12 @@ export const evolutionWebhook = onRequest(
           findResponsavelByTelefone(msg.senderTelefone),
         ]);
         if (inscrito && !resp) {
-          await sendText(
-            msg.remoteJid,
+          const resposta =
             `Oi, ${inscrito.nome}! Sou o assistente do grupo. Para informações, ` +
-              'peça aos seus responsáveis para falar comigo por aqui. 😊',
-          );
+            'peça aos seus responsáveis para falar comigo por aqui. 😊';
+          await sendText(msg.remoteJid, resposta);
+          await appendHistory(sessaoId, msg.text || '(enviou uma mídia)', resposta, autor)
+            .catch((e) => logger.warn('Falha ao registrar resposta a jovem', e));
           res.status(200).send('jovem-disabled');
           return;
         }
@@ -198,9 +206,10 @@ export const evolutionWebhook = onRequest(
           // Esse caminho não passa pelo whatsappReplyFlow — registra a troca
           // no histórico para o modelo ter contexto nos próximos turnos.
           await appendHistory(
-            msg.senderTelefone,
+            sessaoId,
             msg.text || '(enviou um comprovante)',
             respostaComprovante,
+            autor,
           ).catch((e) => logger.warn('Falha ao registrar resposta do comprovante', e));
           res.status(200).send('receipt-processed');
           return;
@@ -232,6 +241,8 @@ export const evolutionWebhook = onRequest(
 
       const { reply } = await whatsappReplyFlow({
         telefone: msg.senderTelefone,
+        sessaoId,
+        autor,
         replyTo: msg.remoteJid,
         text:
           text ||
@@ -246,11 +257,13 @@ export const evolutionWebhook = onRequest(
       logger.error('Erro processando webhook', err);
       // Avisa o remetente — falha no envio não pode derrubar o 200.
       if (!res.headersSent) {
-        await sendText(
-          msg.remoteJid,
+        const respostaErro =
           'Desculpe, tive um problema para processar sua mensagem. ' +
-            'Tente novamente em instantes — se persistir, avise a chefia.',
-        ).catch((sendErr) => logger.warn('Falha ao enviar mensagem de erro', sendErr));
+          'Tente novamente em instantes — se persistir, avise a chefia.';
+        await sendText(msg.remoteJid, respostaErro)
+          .catch((sendErr) => logger.warn('Falha ao enviar mensagem de erro', sendErr));
+        await appendHistory(sessaoId, msg.text || '(enviou uma mídia)', respostaErro, autor)
+          .catch((e) => logger.warn('Falha ao registrar mensagem de erro', e));
       }
       // 200 para não gerar reentregas em loop da Evolution.
       res.status(200).send('error');
