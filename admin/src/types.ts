@@ -14,7 +14,6 @@ export interface Inscrito {
   ativo: boolean;
   valorMensalidade?: number | null;
   telefone?: string;
-  dataNascimento?: string;
   responsavelIds: string[];
 }
 

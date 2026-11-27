@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 
 export function Card({ title, value, hint }: { title: string; value: ReactNode; hint?: string }) {
   return (
@@ -53,6 +53,101 @@ export function Btn({
 
 export const inputCls =
   'w-full rounded border border-slate-300 px-2 py-1.5 text-sm focus:border-emerald-500 focus:outline-none';
+
+export function MultiSelect({
+  options,
+  selected,
+  onChange,
+  placeholder = 'Selecionar…',
+}: {
+  options: { value: string; label: string }[];
+  selected: string[];
+  onChange: (selecionados: string[]) => void;
+  placeholder?: string;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!aberto) return;
+    function onClickFora(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setAberto(false);
+    }
+    document.addEventListener('mousedown', onClickFora);
+    return () => document.removeEventListener('mousedown', onClickFora);
+  }, [aberto]);
+
+  const rotulos = options.filter((o) => selected.includes(o.value)).map((o) => o.label);
+
+  function toggle(value: string) {
+    onChange(
+      selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value],
+    );
+  }
+
+  return (
+    <div ref={ref} className="relative min-w-44"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && aberto) {
+          e.stopPropagation();
+          setAberto(false);
+        }
+      }}>
+      <button type="button" onClick={() => setAberto((a) => !a)}
+        className={`${inputCls} flex items-center justify-between gap-2 text-left`}>
+        <span className={`truncate ${rotulos.length ? '' : 'text-slate-400'}`}>
+          {rotulos.length ? rotulos.join(', ') : placeholder}
+        </span>
+        <span className="shrink-0 text-slate-400">▾</span>
+      </button>
+      {aberto && (
+        <div className="absolute z-20 mt-1 max-h-56 w-64 overflow-auto rounded border border-slate-200 bg-white py-1 shadow-lg">
+          {options.map((o) => (
+            <label key={o.value}
+              className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+              <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} />
+              {o.label}
+            </label>
+          ))}
+          {!options.length && (
+            <div className="px-3 py-2 text-sm text-slate-400">Nenhum responsável cadastrado.</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Modal({
+  titulo,
+  onClose,
+  children,
+}: {
+  titulo: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    document.addEventListener('keydown', onEsc);
+    return () => document.removeEventListener('keydown', onEsc);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-slate-800">{titulo}</h2>
+          <button onClick={onClose} className="px-1 text-lg leading-none text-slate-400 hover:text-slate-600">✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function exportCsv(nomeArquivo: string, cabecalho: string[], linhas: (string | number | null | undefined)[][]): void {
   const esc = (v: string | number | null | undefined) => {

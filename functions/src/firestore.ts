@@ -28,7 +28,6 @@ export interface Inscrito {
   valorMensalidade?: number;
   /** Telefone WhatsApp do próprio jovem (opcional) — identifica a persona `jovem`. */
   telefone?: string;
-  dataNascimento?: string;
   responsavelIds: string[];
 }
 
