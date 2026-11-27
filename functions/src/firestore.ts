@@ -82,9 +82,9 @@ export interface ChatMessage {
 
 /**
  * Log de auditoria por turno do agente — `sessoes_chat/{telefone}/turnos`.
- * Guarda o system prompt renderizado, a request completa enviada ao modelo
- * (histórico + mensagem atual) e as mensagens geradas (tool calls inclusos).
- * Diferente de `mensagens`, nunca é aparado.
+ * Guarda o system prompt renderizado, a mensagem do turno e as mensagens
+ * geradas pelo modelo (tool calls inclusos). O histórico não é repetido
+ * aqui — fica em `mensagens`. Diferente de `mensagens`, nunca é aparado.
  */
 export interface TurnoLog {
   persona: Persona;

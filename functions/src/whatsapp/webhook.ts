@@ -96,7 +96,9 @@ async function transcreverAudio(base64: string, mimetype: string): Promise<strin
         { media: { contentType: mime, url: `data:${mime};base64,${base64}` } },
       ],
     });
-    return resp.text.trim();
+    const transcricao = resp.text.trim();
+    if (!transcricao) logger.warn('Transcrição de áudio retornou vazia', { mime });
+    return transcricao;
   } catch (err) {
     logger.warn('Falha ao transcrever áudio', err);
     return '';
@@ -180,6 +182,12 @@ export const evolutionWebhook = onRequest(
       let mediaNota: string | undefined;
       if (msg.mediaKind === 'audio') {
         const media = await getBase64FromMediaMessage(msg.key);
+        if (!media?.base64) {
+          logger.warn('Áudio sem base64 — payload da mensagem:', {
+            messageId: msg.messageId,
+            payloadKeys: Object.keys(req.body?.data?.message ?? {}),
+          });
+        }
         const transcricao = media?.base64
           ? await transcreverAudio(media.base64, media.mimetype ?? 'audio/ogg')
           : '';

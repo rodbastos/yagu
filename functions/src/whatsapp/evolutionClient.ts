@@ -1,3 +1,4 @@
+import { logger } from 'firebase-functions';
 import { EVOLUTION_API_KEY, EVOLUTION_BASE_URL, EVOLUTION_INSTANCE } from '../config';
 
 interface EvolutionRequestOptions {
@@ -66,10 +67,17 @@ export async function getBase64FromMediaMessage(
       '/chat/getBase64FromMediaMessage/{instance}',
       { body: { message: { key }, convertToMp4: false } },
     );
-    if (!res?.base64) return null;
+    if (!res?.base64) {
+      logger.warn('getBase64FromMediaMessage: resposta sem base64', {
+        messageId: key.id,
+        resposta: JSON.stringify(res).slice(0, 500),
+      });
+      return null;
+    }
     const base64 = res.base64.replace(/^data:[^;]+;base64,/, '');
     return { base64, mimetype: res.mimetype };
-  } catch {
+  } catch (err) {
+    logger.warn('getBase64FromMediaMessage falhou', { messageId: key.id, err });
     return null;
   }
 }

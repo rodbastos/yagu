@@ -133,7 +133,8 @@ export const whatsappReplyFlow = ai.defineFlow(
       timestamp: Timestamp.now(),
       persona: pctx.persona,
       system,
-      input: serializeMessages(messages),
+      // Só a mensagem do turno — o histórico já está em `mensagens`.
+      input: serializeMessages(messages.slice(-1)),
     };
 
     try {
@@ -145,9 +146,11 @@ export const whatsappReplyFlow = ai.defineFlow(
       });
       const reply = resp.text || 'Desculpe, não consegui processar sua mensagem. Pode repetir?';
       await appendHistory(input.telefone, input.text, reply);
+      // resp.messages ecoa [system?] + input + geradas — loga só as novas.
+      const sysOffset = resp.messages[0]?.role === 'system' ? 1 : 0;
       await turnoRef.set({
         ...turnoBase,
-        generated: serializeMessages(resp.messages),
+        generated: serializeMessages(resp.messages.slice(sysOffset + messages.length)),
         reply,
       });
       return { reply, persona: pctx.persona };

@@ -7,14 +7,18 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
 ## O que ele faz
 
 - 💬 **Atende no WhatsApp** (Evolution API) com 4 personas:
-  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos
+  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos, buscar e cadastrar adultos
   - **Responsável** — consulta mensalidades, pede o Pix, vê eventos dos filhos
   - **Jovem** — eventos e informações do grupo, sem dados financeiros (safeguarding)
   - **Curioso** — FAQ do grupo e captura de interesse para a chefia retornar
-- 💰 **Cobrança mensal automática**: QR Code Pix gerado localmente (BR Code, sem gateway) + copia-e-cola, enviados no dia configurado com rate limiting (~3s/mensagem via Cloud Tasks)
+- 👥 **Resposta em grupos**: dentro de um grupo do WhatsApp, o Yagu só responde a mensagens que começam com `!` (ex.: `!eventos`) — e apenas quando quem envia é da **chefia**; o restante da conversa é ignorado
+- 🎙️ **Transcrição de áudio**: áudios recebidos são transcritos pelo Gemini no webhook e a transcrição vira o texto da mensagem respondida pelo agente
+- 💰 **Cobrança mensal automática**: QR Code Pix gerado localmente (BR Code, sem gateway) + copia-e-cola, enviados no dia configurado com rate limiting (~3s/mensagem via Cloud Tasks). Responsáveis marcados como **isentos (bolsistas)** nunca são cobrados; inscrito sem responsável vinculado passa a **pagar a própria mensalidade** (autopagamento)
 - 📸 **Baixa automática por comprovante**: o pai manda foto/PDF do comprovante Pix, o Gemini extrai valor/recebedor/E2E e dá baixa no Firestore
 - 📅 **Calendário**: lembretes de eventos (T-7 e T-1) e resumo semanal no grupo da chefia
-- 🖥️ **Painel admin web** (Firebase Hosting): CRUD de inscritos/responsáveis, importação/exportação CSV, controle de mensalidades, eventos, interessados e configurações
+- 🪪 **Validade do registro UEB**: rotina diária avisa responsável/chefe quando o registro está a 30 e 7 dias de vencer, vence hoje ou venceu há 3 dias, com resumo consolidado para a chefia
+- 🖥️ **Painel admin web** (Firebase Hosting): edição inline e modal de inscritos/responsáveis, importação/exportação CSV com **dedup por registroUEB**, exclusão em cascata (inscrito inativo e responsáveis órfãos), controle de mensalidades, eventos, interessados e configurações
+- 🔍 **Auditoria do agente**: cada turno do `whatsappReplyFlow` grava system prompt, request completa, tool calls e resposta em `sessoes_chat/{telefone}/turnos`
 
 ## Arquitetura
 
@@ -24,10 +28,11 @@ WhatsApp Business (chip dedicado)
 Evolution API ──► evolutionWebhook (Cloud Function, 2ª gen)
    (VM e2-micro        │
    Docker+Postgres     ├─► personas.ts → system prompt por perfil
-   +Redis)             ├─► Genkit + Gemini 2.5 Flash + tools por papel
+   +Redis)             ├─► Genkit + Gemini 3.8 Flash + tools por papel
                       ├─► Firestore (inscritos, responsáveis, mensalidades,
                       │              eventos, interessados, sessões, config)
-                      ├─► Cloud Scheduler → crons (cobrança, lembretes, resumo)
+                      ├─► Cloud Scheduler → crons (cobrança, lembretes,
+                      │                        resumo, validade registro)
                       └─► Cloud Tasks → fila de envio ~3s/mensagem
 ```
 
@@ -49,7 +54,7 @@ Evolution API ──► evolutionWebhook (Cloud Function, 2ª gen)
 functions/    Cloud Functions: webhook, agente, tools, pix, crons, callables admin
 admin/        Painel web (React + Vite + Tailwind)
 evolution/    docker-compose + script de setup da VM
-scripts/      set-admin.ts (conceder claim admin)
+scripts/      set-admin.ts (conceder claim admin) · inspect-firestore.mjs (inspecionar docs)
 docs/         setup.md (provisionamento completo) · adopt.md (outros grupos)
 .github/      Workflows CI/CD
 ```
