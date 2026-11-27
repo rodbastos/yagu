@@ -15,6 +15,8 @@ interface ImportLinha {
   nomeInscrito: string;
   ramo: string;
   registroUEB?: string;
+  /** Validade do registro UEB ("AAAA-MM-DD"). */
+  validadeRegistro?: string;
   telefoneResponsavel?: string;
   /** Telefone WhatsApp do próprio jovem (persona `jovem` / autopagamento). */
   telefoneInscrito?: string;
@@ -48,6 +50,9 @@ export const importInscritos = onCall(
       try {
         const telResp = String(linha.telefoneResponsavel ?? '').replace(/\D/g, '');
         const telInscrito = String(linha.telefoneInscrito ?? '').replace(/\D/g, '');
+        const validadeRegistro = /^\d{4}-\d{2}-\d{2}$/.test(String(linha.validadeRegistro ?? ''))
+          ? linha.validadeRegistro
+          : null;
         if (!linha.nomeInscrito || !RAMOS.includes(linha.ramo) || (!telResp && !telInscrito)) {
           erros.push(`linha ${idx + 1}: nomeInscrito, ramo válido e ao menos um telefone são obrigatórios`);
           continue;
@@ -72,6 +77,7 @@ export const importInscritos = onCall(
             nome: linha.nomeInscrito,
             ramo: linha.ramo,
             registroUEB: linha.registroUEB ?? null,
+            validadeRegistro,
             telefone: telInscrito || null,
             ativo: true,
             valorMensalidade: linha.valorMensalidade ?? null,
@@ -86,6 +92,7 @@ export const importInscritos = onCall(
             responsavelIds: [...ids],
             ativo: true,
             registroUEB: linha.registroUEB ?? data.registroUEB ?? null,
+            validadeRegistro: validadeRegistro ?? data.validadeRegistro ?? null,
             telefone: telInscrito || data.telefone || null,
           });
           atualizados++;

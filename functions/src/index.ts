@@ -12,6 +12,7 @@ export { sendWhatsappTask } from './tasks/sendWhatsapp';
 // Rotinas agendadas
 export { cobrancaMensal } from './cron/cobrancaMensal';
 export { lembretesDiarios } from './cron/lembretes';
+export { avisoValidadeRegistro } from './cron/validadeRegistro';
 export { resumoSemanalChefia } from './cron/resumoChefia';
 
 // Callables do painel admin

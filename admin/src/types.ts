@@ -9,6 +9,7 @@ export type StatusInteressado = 'NOVO' | 'CONTATADO' | 'CONVERTIDO' | 'ARQUIVADO
 export interface Inscrito {
   nome: string;
   registroUEB?: string | null;
+  validadeRegistro?: string | null;
   ramo: Ramo;
   ativo: boolean;
   valorMensalidade?: number | null;
@@ -22,6 +23,7 @@ export interface Responsavel {
   telefone: string;
   isChefe: boolean;
   isento?: boolean;
+  validadeRegistro?: string | null;
 }
 
 export interface Mensalidade {

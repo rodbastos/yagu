@@ -7,7 +7,18 @@ import { Badge, Btn, inputCls, PageTitle } from '../components/ui';
 type ResponsavelDoc = Responsavel & { id: string };
 type InscritoDoc = Inscrito & { id: string };
 
-const formVazio = { nome: '', telefone: '', isChefe: false, isento: false };
+const formVazio = { nome: '', telefone: '', isChefe: false, isento: false, validadeRegistro: '' };
+
+function fmtData(iso?: string | null) {
+  if (!iso) return '—';
+  return iso.split('-').reverse().join('/');
+}
+
+function hojeIso() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export function Responsaveis() {
   const [lista, setLista] = useState<ResponsavelDoc[]>([]);
@@ -34,6 +45,7 @@ export function Responsaveis() {
       telefone: form.telefone.replace(/\D/g, ''),
       isChefe: form.isChefe,
       isento: form.isento,
+      validadeRegistro: form.validadeRegistro || null,
     };
     if (editando) {
       await updateDoc(doc(db, 'responsaveis', editando.id), dados);
@@ -46,7 +58,7 @@ export function Responsaveis() {
 
   function iniciarEdicao(r: ResponsavelDoc) {
     setEditando(r);
-    setForm({ nome: r.nome, telefone: r.telefone, isChefe: r.isChefe, isento: r.isento ?? false });
+    setForm({ nome: r.nome, telefone: r.telefone, isChefe: r.isChefe, isento: r.isento ?? false, validadeRegistro: r.validadeRegistro ?? '' });
   }
 
   function cancelarEdicao() {
@@ -80,6 +92,11 @@ export function Responsaveis() {
           <input type="checkbox" checked={form.isento} onChange={(e) => setForm({ ...form, isento: e.target.checked })} />
           Isento/bolsista
         </label>
+        <label className="text-sm text-slate-600">
+          Validade do registro (chefia)
+          <input type="date" className={inputCls} style={{ width: 150 }} value={form.validadeRegistro}
+            onChange={(e) => setForm({ ...form, validadeRegistro: e.target.value })} />
+        </label>
         <Btn onClick={salvar}>{editando ? 'Salvar' : 'Adicionar'}</Btn>
         {editando && <Btn variant="ghost" onClick={cancelarEdicao}>Cancelar</Btn>}
       </div>
@@ -87,7 +104,7 @@ export function Responsaveis() {
         <thead>
           <tr className="border-b text-left text-slate-500">
             <th className="p-3">Nome</th><th className="p-3">Telefone</th><th className="p-3">Papel</th>
-            <th className="p-3">Inscritos</th><th className="p-3" />
+            <th className="p-3">Validade registro</th><th className="p-3">Inscritos</th><th className="p-3" />
           </tr>
         </thead>
         <tbody>
@@ -100,6 +117,11 @@ export function Responsaveis() {
                   {r.isChefe ? <Badge tone="green">Chefia</Badge> : <Badge tone="slate">Responsável</Badge>}
                   {r.isento && <Badge tone="yellow">Isento</Badge>}
                 </div>
+              </td>
+              <td className="p-3">
+                {r.validadeRegistro ? (
+                  <Badge tone={r.validadeRegistro < hojeIso() ? 'red' : 'slate'}>{fmtData(r.validadeRegistro)}</Badge>
+                ) : '—'}
               </td>
               <td className="p-3">
                 {inscritos.filter((i) => (i.responsavelIds ?? []).includes(r.id)).map((i) => i.nome).join(', ') || '—'}
@@ -115,6 +137,7 @@ export function Responsaveis() {
       <p className="mt-3 text-xs text-slate-500">
         O telefone é a chave que identifica quem fala com o bot no WhatsApp. <code>isChefe</code> libera comandos administrativos.
         <code>Isento/bolsista</code> não recebe cobranças de mensalidade — se todos os responsáveis de um inscrito forem isentos, nenhuma mensalidade é gerada.
+        <code>Validade do registro</code> é a data de expiração do registro UEB do chefe — quando vence, ele recebe aviso no WhatsApp.
       </p>
     </div>
   );

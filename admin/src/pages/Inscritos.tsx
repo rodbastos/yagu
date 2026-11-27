@@ -22,8 +22,20 @@ const formVazio = {
   telefone: '',
   valorMensalidade: '',
   dataNascimento: '',
+  validadeRegistro: '',
   responsavelIds: [] as string[],
 };
+
+function fmtData(iso?: string | null) {
+  if (!iso) return '—';
+  return iso.split('-').reverse().join('/');
+}
+
+function hojeIso() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export function Inscritos() {
   const [lista, setLista] = useState<InscritoDoc[]>([]);
@@ -63,6 +75,7 @@ export function Inscritos() {
       telefone: form.telefone.replace(/\D/g, '') || null,
       valorMensalidade: form.valorMensalidade ? Number(form.valorMensalidade) : null,
       dataNascimento: form.dataNascimento || null,
+      validadeRegistro: form.validadeRegistro || null,
       responsavelIds: form.responsavelIds,
     };
     if (editando) {
@@ -83,6 +96,7 @@ export function Inscritos() {
       telefone: i.telefone ?? '',
       valorMensalidade: i.valorMensalidade != null ? String(i.valorMensalidade) : '',
       dataNascimento: i.dataNascimento ?? '',
+      validadeRegistro: i.validadeRegistro ?? '',
       responsavelIds: i.responsavelIds ?? [],
     });
   }
@@ -115,6 +129,7 @@ export function Inscritos() {
           nomeInscrito: r.nomeInscrito ?? r.nome ?? '',
           ramo: r.ramo ?? '',
           registroUEB: r.registroUEB ?? '',
+          validadeRegistro: r.validadeRegistro ?? r.validade ?? '',
           telefoneResponsavel: r.telefoneResponsavel ?? '',
           telefoneInscrito: r.telefoneInscrito ?? r.telefoneJovem ?? r.telefone ?? '',
           nomeResponsavel: r.nomeResponsavel ?? '',
@@ -164,15 +179,20 @@ export function Inscritos() {
           <input type="date" className={inputCls} style={{ width: 150 }} value={form.dataNascimento}
             onChange={(e) => setForm({ ...form, dataNascimento: e.target.value })} />
         </label>
+        <label className="text-sm text-slate-600">
+          Validade do registro
+          <input type="date" className={inputCls} style={{ width: 150 }} value={form.validadeRegistro}
+            onChange={(e) => setForm({ ...form, validadeRegistro: e.target.value })} />
+        </label>
         <Btn onClick={salvar}>{editando ? 'Salvar' : 'Adicionar'}</Btn>
         {editando && <Btn variant="ghost" onClick={cancelarEdicao}>Cancelar</Btn>}
         <div className="ml-auto flex gap-2">
           <Btn variant="ghost" onClick={() => fileRef.current?.click()}>Importar CSV</Btn>
           <Btn variant="ghost" onClick={() =>
             exportCsv('inscritos.csv',
-              ['nomeInscrito', 'ramo', 'registroUEB', 'telefoneInscrito', 'telefoneResponsavel', 'valorMensalidade', 'ativo'],
+              ['nomeInscrito', 'ramo', 'registroUEB', 'validadeRegistro', 'telefoneInscrito', 'telefoneResponsavel', 'valorMensalidade', 'ativo'],
               filtrados.map((i) => [
-                i.nome, i.ramo, i.registroUEB, i.telefone,
+                i.nome, i.ramo, i.registroUEB, i.validadeRegistro, i.telefone,
                 i.responsavelIds?.[0] ? respPorId.get(i.responsavelIds[0])?.telefone : '',
                 i.valorMensalidade, i.ativo ? 'sim' : 'não',
               ]))
@@ -208,6 +228,7 @@ export function Inscritos() {
         <thead>
           <tr className="border-b text-left text-slate-500">
             <th className="p-3">Nome</th><th className="p-3">Ramo</th><th className="p-3">UEB</th>
+            <th className="p-3">Validade</th>
             <th className="p-3">Telefone</th><th className="p-3">Mensalidade</th><th className="p-3">Responsáveis</th>
             <th className="p-3">Status</th><th className="p-3" />
           </tr>
@@ -218,6 +239,11 @@ export function Inscritos() {
               <td className="p-3 font-medium">{i.nome}</td>
               <td className="p-3">{i.ramo}</td>
               <td className="p-3">{i.registroUEB ?? '—'}</td>
+              <td className="p-3">
+                {i.validadeRegistro ? (
+                  <Badge tone={i.validadeRegistro < hojeIso() ? 'red' : 'slate'}>{fmtData(i.validadeRegistro)}</Badge>
+                ) : '—'}
+              </td>
               <td className="p-3">{i.telefone ?? '—'}</td>
               <td className="p-3">{i.valorMensalidade != null ? `R$ ${Number(i.valorMensalidade).toFixed(2)}` : 'padrão'}</td>
               <td className="p-3">
@@ -238,7 +264,8 @@ export function Inscritos() {
         </tbody>
       </table>
       <p className="mt-3 text-xs text-slate-500">
-        CSV esperado: <code>nomeInscrito;ramo;registroUEB;telefoneResponsavel;nomeResponsavel;telefoneInscrito;valorMensalidade</code> (também aceita vírgula).
+        CSV esperado: <code>nomeInscrito;ramo;registroUEB;validadeRegistro;telefoneResponsavel;nomeResponsavel;telefoneInscrito;valorMensalidade</code> (também aceita vírgula).
+        <code>validadeRegistro</code> no formato AAAA-MM-DD — quando o registro vence, o responsável recebe aviso no WhatsApp.
         Ao menos um telefone é obrigatório; sem <code>telefoneResponsavel</code> o jovem vira seu próprio pagador.
       </p>
     </div>

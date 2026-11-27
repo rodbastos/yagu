@@ -20,6 +20,8 @@ export type StatusInteressado = 'NOVO' | 'CONTATADO' | 'CONVERTIDO' | 'ARQUIVADO
 export interface Inscrito {
   nome: string;
   registroUEB?: string;
+  /** Validade do registro UEB ("AAAA-MM-DD"). Avisos de vencimento saem na rotina diária. */
+  validadeRegistro?: string;
   ramo: Ramo;
   ativo: boolean;
   /** Sobrescreve o valor padrão da mensalidade; se ausente, usa config.valorMensalidadePadrao. */
@@ -35,6 +37,8 @@ export interface Responsavel {
   /** Apenas dígitos com DDI+DDD, ex.: "5512999999999". Chave de busca do WhatsApp. */
   telefone: string;
   isChefe: boolean;
+  /** Validade do registro UEB do chefe ("AAAA-MM-DD"). Avisos de vencimento saem na rotina diária. */
+  validadeRegistro?: string;
   /** Bolsista/isento: a cobrança mensal não gera mensalidades para este responsável. */
   isento?: boolean;
 }
