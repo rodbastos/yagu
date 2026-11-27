@@ -69,16 +69,20 @@ export interface Evento {
 }
 
 export type StatusRsvp = 'PENDENTE' | 'CONFIRMADO' | 'RECUSADO';
-export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO';
+/** ISENTO: taxa dispensada pela chefia caso a caso; NAO_EXIGIDO: evento gratuito. */
+export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO' | 'ISENTO';
 
 /**
- * Convite de evento — `convites_evento/{eventoId}_{inscritoId}`.
+ * Convite de evento — `convites_evento/{eventoId}_{inscritoId|chefeId}`.
  * O responsável (pagador) confirma a presença pelo WhatsApp; quando o evento
  * tem valor, o pagamento do Pix confirma automaticamente (rsvp → CONFIRMADO).
  */
 export interface ConviteEvento {
   eventoId: string;
-  inscritoId: string;
+  /** Ausente quando o convidado é um chefe — nesse caso o pagador é ele mesmo. */
+  inscritoId?: string;
+  /** Presente quando o convidado é um chefe (convite da chefia). */
+  chefeId?: string;
   /** Denormalizado para exibição sem join. */
   nomeConvidado: string;
   /** Responsável que confirma e paga (pode ser o jovem autopagador). */

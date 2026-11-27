@@ -4,7 +4,7 @@ import { REGION, SECRETS } from '../config';
 import { db, findOrCreateResponsavel, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
-import { adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
+import { adicionarChefes, adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
 import { parseDataRegistro } from '../cron/validadeRegistro';
 
 function assertAdmin(req: CallableRequest): void {
@@ -167,21 +167,39 @@ export const reenviarPix = onCall(
 );
 
 /**
- * Adiciona inscritos como convidados de um evento (RSVP + pagamento).
- * Idempotente: convite já existente ({eventoId}_{inscritoId}) é ignorado.
+ * Adiciona convidados a um evento (RSVP + pagamento): inscritos e/ou chefes.
+ * Chefes são seus próprios pagadores e pagam por padrão — a dispensa é caso a
+ * caso no painel ou pelo bot. Idempotente: convite já existente é ignorado.
  */
 export const convidarInscritosEvento = onCall(
   { region: REGION },
   async (req) => {
     assertAdmin(req);
-    const { eventoId, inscritoIds } = req.data ?? {};
-    if (!eventoId || !Array.isArray(inscritoIds) || !inscritoIds.length || inscritoIds.length > 300) {
-      throw new HttpsError('invalid-argument', 'eventoId e inscritoIds (1-300) são obrigatórios.');
+    const { eventoId, inscritoIds, chefeIds } = req.data ?? {};
+    const ins = Array.isArray(inscritoIds) ? inscritoIds.map(String) : [];
+    const chefs = Array.isArray(chefeIds) ? chefeIds.map(String) : [];
+    if (!eventoId || ins.length + chefs.length === 0 || ins.length > 300 || chefs.length > 100) {
+      throw new HttpsError(
+        'invalid-argument',
+        'eventoId e ao menos um id em inscritoIds (até 300) ou chefeIds (até 100) são obrigatórios.',
+      );
     }
     const evSnap = await db.collection('eventos').doc(eventoId).get();
     if (!evSnap.exists) throw new HttpsError('not-found', 'Evento não encontrado.');
     try {
-      return await adicionarConvidados(eventoId, inscritoIds.map(String));
+      const rIns = ins.length
+        ? await adicionarConvidados(eventoId, ins)
+        : { criados: 0, existentes: 0, semPagador: [] };
+      const rChef = chefs.length
+        ? await adicionarChefes(eventoId, chefs)
+        : { criados: 0, existentes: 0, semPagador: [] };
+      return {
+        criados: rIns.criados + rChef.criados,
+        existentes: rIns.existentes + rChef.existentes,
+        semPagador: [...rIns.semPagador, ...rChef.semPagador],
+        chefesCriados: rChef.criados,
+        chefesExistentes: rChef.existentes,
+      };
     } catch (err) {
       throw new HttpsError('internal', String(err));
     }

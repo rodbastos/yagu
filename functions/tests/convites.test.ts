@@ -27,9 +27,9 @@ describe('escolherPagador', () => {
     expect(p).toEqual({ tipo: 'responsavel', responsavelId: 'r2' });
   });
 
-  it('retorna sem-pagador quando todos os responsáveis são isentos', () => {
-    const p = escolherPagador({ responsavelIds: ['r1'], telefone: '5511999' }, new Set(['r1']));
-    expect(p).toEqual({ tipo: 'sem-pagador' });
+  it('usa o primeiro responsável mesmo quando todos são isentos', () => {
+    const p = escolherPagador({ responsavelIds: ['r1', 'r2'], telefone: '5511999' }, new Set(['r1', 'r2']));
+    expect(p).toEqual({ tipo: 'responsavel', responsavelId: 'r1' });
   });
 
   it('cai no autopagamento quando não há responsáveis e o jovem tem telefone', () => {
@@ -60,8 +60,12 @@ describe('matchConviteComprovante', () => {
     expect(matchConviteComprovante({ isComprovante: true, valor: 50 }, pendentes)?.id).toBe('ev2_i1');
   });
 
-  it('ignora convites já pagos ou sem cobrança', () => {
-    const lista = [convite('pago', 50, 100, 'PAGO'), convite('gratis', 50, 50, 'NAO_EXIGIDO')];
+  it('ignora convites já pagos, sem cobrança ou dispensados', () => {
+    const lista = [
+      convite('pago', 50, 100, 'PAGO'),
+      convite('gratis', 50, 50, 'NAO_EXIGIDO'),
+      convite('dispensado', 50, 60, 'ISENTO'),
+    ];
     expect(matchConviteComprovante({ isComprovante: true, valor: 50 }, lista)).toBeNull();
   });
 });

@@ -17,7 +17,11 @@ import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
 // Lógica pura
 // ---------------------------------------------------------------------------
 
-/** Decide quem confirma/paga o convite — mesma regra da cobrança mensal. */
+/**
+ * Decide quem confirma/paga o convite. Prefere responsável não-isento; se todos
+ * forem isentos, convida o primeiro mesmo assim — a chefia pode dispensar a taxa
+ * caso a caso (pagamento → ISENTO). Sem responsável, cai no autopagamento.
+ */
 export type PagadorConvite =
   | { tipo: 'responsavel'; responsavelId: string }
   | { tipo: 'autopagamento'; telefone: string }
@@ -28,9 +32,8 @@ export function escolherPagador(
   isentos: ReadonlySet<string>,
 ): PagadorConvite {
   const ids = inscrito.responsavelIds ?? [];
-  const rid = ids.find((id) => !isentos.has(id));
+  const rid = ids.find((id) => !isentos.has(id)) ?? ids[0];
   if (rid) return { tipo: 'responsavel', responsavelId: rid };
-  if (ids.length) return { tipo: 'sem-pagador' }; // todos os responsáveis são isentos
   const tel = inscrito.telefone?.replace(/\D/g, '');
   return tel ? { tipo: 'autopagamento', telefone: tel } : { tipo: 'sem-pagador' };
 }
@@ -111,13 +114,13 @@ export async function resolverEvento(
 }
 
 // ---------------------------------------------------------------------------
-// Criação de convites (idempotente por eventoId_inscritoId)
+// Criação de convites (idempotente por eventoId_inscritoId|chefeId)
 // ---------------------------------------------------------------------------
 
 export interface ResultadoConvidar {
   criados: number;
   existentes: number;
-  /** Nomes de inscritos sem responsável e sem telefone próprio. */
+  /** Nomes sem responsável/telefone para contato. */
   semPagador: string[];
 }
 
@@ -148,10 +151,6 @@ export async function adicionarConvidados(
       telefone = respPorId.get(responsavelId)?.telefone ?? '';
     } else if (pagador.tipo === 'autopagamento') {
       responsavelId = await findOrCreateResponsavel(pagador.telefone, inscrito.nome);
-      if (isentos.has(responsavelId)) {
-        resultado.semPagador.push(inscrito.nome);
-        continue;
-      }
       // Vincula no inscrito — como na cobrancaMensal — para os próximos ciclos.
       await iSnap.ref.update({ responsavelIds: [responsavelId] });
       telefone = pagador.telefone;
@@ -179,6 +178,56 @@ export async function adicionarConvidados(
           valor: evento.valor ?? null,
           criadoEm: Timestamp.now(),
         } satisfies Omit<ConviteEvento, 'valor'> & { valor: number | null });
+      resultado.criados++;
+    } catch (err: any) {
+      if (err?.code === 6 || err?.code === 'already-exists') {
+        resultado.existentes++;
+        continue;
+      }
+      throw err;
+    }
+  }
+  return resultado;
+}
+
+/**
+ * Convida chefes para um evento — cada chefe é seu próprio pagador e paga por
+ * padrão (a chefia pode dispensar caso a caso). Sem `chefeIds`, convida todos
+ * os responsáveis com `isChefe`.
+ */
+export async function adicionarChefes(
+  eventoId: string,
+  chefeIds?: string[],
+): Promise<ResultadoConvidar> {
+  const eventoSnap = await db.collection('eventos').doc(eventoId).get();
+  if (!eventoSnap.exists) throw new Error('Evento não encontrado.');
+  const evento = eventoSnap.data() as Evento;
+
+  const snap = await db.collection('responsaveis').where('isChefe', '==', true).get();
+  let chefes = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Responsavel) }));
+  if (chefeIds?.length) chefes = chefes.filter((c) => chefeIds.includes(c.id));
+
+  const resultado: ResultadoConvidar = { criados: 0, existentes: 0, semPagador: [] };
+  for (const chefe of chefes) {
+    if (!chefe.telefone) {
+      resultado.semPagador.push(chefe.nome);
+      continue;
+    }
+    try {
+      await db
+        .collection('convites_evento')
+        .doc(`${eventoId}_${chefe.id}`)
+        .create({
+          eventoId,
+          chefeId: chefe.id,
+          nomeConvidado: chefe.nome,
+          responsavelId: chefe.id,
+          telefone: chefe.telefone.replace(/\D/g, ''),
+          rsvp: 'PENDENTE',
+          pagamento: evento.valor ? 'PENDENTE' : 'NAO_EXIGIDO',
+          valor: evento.valor ?? null,
+          criadoEm: Timestamp.now(),
+        } satisfies Omit<ConviteEvento, 'valor' | 'inscritoId'> & { valor: number | null });
       resultado.criados++;
     } catch (err: any) {
       if (err?.code === 6 || err?.code === 'already-exists') {

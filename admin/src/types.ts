@@ -48,11 +48,15 @@ export interface Evento {
 }
 
 export type StatusRsvp = 'PENDENTE' | 'CONFIRMADO' | 'RECUSADO';
-export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO';
+/** ISENTO: taxa dispensada caso a caso; NAO_EXIGIDO: evento gratuito. */
+export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO' | 'ISENTO';
 
 export interface ConviteEvento {
   eventoId: string;
-  inscritoId: string;
+  /** Ausente quando o convidado é um chefe. */
+  inscritoId?: string | null;
+  /** Presente quando o convidado é um chefe. */
+  chefeId?: string | null;
   nomeConvidado: string;
   responsavelId: string;
   telefone: string;

@@ -16,6 +16,7 @@ import {
 } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import {
+  adicionarChefes,
   adicionarConvidados,
   convitesDoEvento,
   convitesDoResponsavel,
@@ -998,6 +999,7 @@ function consultarConvidadosEvento() {
             recusados: z.number(),
             pendentes: z.number(),
             pagos: z.number(),
+            dispensados: z.number(),
             valorRecebido: z.number(),
             valorEmAberto: z.number(),
           })
@@ -1040,6 +1042,7 @@ function consultarConvidadosEvento() {
           recusados: convites.filter((c) => c.rsvp === 'RECUSADO').length,
           pendentes: convites.filter((c) => c.rsvp === 'PENDENTE').length,
           pagos,
+          dispensados: convites.filter((c) => c.pagamento === 'ISENTO').length,
           valorRecebido,
           valorEmAberto,
         },
@@ -1060,7 +1063,7 @@ function convidarParticipantesEvento() {
     {
       name: 'convidarParticipantesEvento',
       description:
-        'Adiciona inscritos como convidados de um evento (RSVP + pagamento via WhatsApp). Por padrão convida todos os ativos dos ramos do evento; pode filtrar por ramo ou por nomes.',
+        'Adiciona convidados a um evento (RSVP + pagamento via WhatsApp). Por padrão convida todos os inscritos ativos dos ramos do evento mais todos os chefes — cada chefe paga por padrão; use dispensarPagamentoEvento para isentar caso a caso. Pode filtrar inscritos por ramo ou por nomes.',
       inputSchema: z.object({
         evento: EVENTO_NOME,
         ramo: z
@@ -1071,6 +1074,10 @@ function convidarParticipantesEvento() {
           .array(z.string())
           .optional()
           .describe('Nomes específicos de inscritos para convidar (match parcial).'),
+        incluirChefes: z
+          .boolean()
+          .default(true)
+          .describe('Inclui todos os chefes como convidados. Passe false para convidar só inscritos.'),
       }),
       outputSchema: z.object({
         erro: z.string().optional(),
@@ -1078,9 +1085,11 @@ function convidarParticipantesEvento() {
         criados: z.number().optional(),
         existentes: z.number().optional(),
         semPagador: z.array(z.string()).optional(),
+        chefesCriados: z.number().optional(),
+        chefesExistentes: z.number().optional(),
       }),
     },
-    async ({ evento, ramo, nomes }) => {
+    async ({ evento, ramo, nomes, incluirChefes }) => {
       const ev = await resolverEvento(evento);
       if (!ev) return { erro: 'Evento não encontrado.' };
 
@@ -1093,14 +1102,23 @@ function convidarParticipantesEvento() {
         const ramosAlvo = ramo ? [ramo] : ev.ramos.includes('Todos') ? null : ev.ramos;
         alvo = todos.filter((i) => !ramosAlvo || ramosAlvo.includes(i.ramo));
       }
-      if (!alvo.length) return { erro: 'Nenhum inscrito ativo encontrado para convidar.' };
+      if (!alvo.length && !incluirChefes) {
+        return { erro: 'Nenhum inscrito ativo encontrado para convidar.' };
+      }
 
-      const r = await adicionarConvidados(ev.id, alvo.map((i) => i.id));
+      const r = alvo.length
+        ? await adicionarConvidados(ev.id, alvo.map((i) => i.id))
+        : { criados: 0, existentes: 0, semPagador: [] };
+      const chefes = incluirChefes
+        ? await adicionarChefes(ev.id)
+        : { criados: 0, existentes: 0, semPagador: [] };
       return {
         evento: ev.titulo,
         criados: r.criados,
         existentes: r.existentes,
-        semPagador: r.semPagador,
+        semPagador: [...r.semPagador, ...chefes.semPagador],
+        chefesCriados: chefes.criados,
+        chefesExistentes: chefes.existentes,
       };
     },
   );
@@ -1124,6 +1142,115 @@ function enviarConvitesEventoTool(ctx: ToolContext) {
       if (!ev) return { erro: 'Evento não encontrado.' };
       const { enviados } = await enviarConvitesPendentes(ev.id, ctx.config);
       return { evento: ev.titulo, enviados };
+    },
+  );
+}
+
+function dispensarPagamentoEvento() {
+  return ai.defineTool(
+    {
+      name: 'dispensarPagamentoEvento',
+      description:
+        'Dispensa a taxa de evento de um convidado (pagamento → ISENTO), caso a caso — ex.: bolsista/isento de mensalidade. O convite e o RSVP seguem normais, sem Pix a pagar.',
+      inputSchema: z.object({ nomeConvidado: NOME_CONVIDADO, evento: EVENTO_NOME }),
+      outputSchema: z.object({
+        ok: z.boolean(),
+        motivo: z.string().optional(),
+        opcoes: z.array(z.object({ convidado: z.string(), evento: z.string() })).optional(),
+        convidado: z.string().optional(),
+        evento: z.string().optional(),
+        valor: z.number().optional(),
+      }),
+    },
+    async ({ nomeConvidado, evento }) => {
+      const ev = await resolverEvento(evento);
+      if (!ev) return { ok: false, motivo: 'Evento não encontrado.' };
+      const filtrados = await filtrarConvites(
+        (await convitesDoEvento(ev.id)).filter((c) => c.pagamento === 'PENDENTE'),
+        { nomeConvidado },
+      );
+      if (!filtrados.length) {
+        return { ok: false, motivo: 'Nenhuma taxa pendente encontrada para dispensar.' };
+      }
+      if (filtrados.length > 1) {
+        return {
+          ok: false,
+          motivo: 'Mais de um convite corresponde — especifique o convidado.',
+          opcoes: (await opcoesConvites(filtrados)).map(({ convidado, evento }) => ({
+            convidado,
+            evento,
+          })),
+        };
+      }
+      const c = filtrados[0];
+      await db
+        .collection('convites_evento')
+        .doc(c.id)
+        .update({ pagamento: 'ISENTO' });
+      return { ok: true, convidado: c.nomeConvidado, evento: ev.titulo, valor: c.valor ?? undefined };
+    },
+  );
+}
+
+function removerConvidadosEvento(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'removerConvidadosEvento',
+      description:
+        'Remove convidados de um evento pelo nome (inscritos ou chefes). Convite já pago não é apagado: vira RECUSADO e a chefia é avisada para verificar estorno.',
+      inputSchema: z.object({
+        evento: EVENTO_NOME,
+        nomes: z.array(z.string()).describe('Nomes dos convidados a remover (match parcial).'),
+      }),
+      outputSchema: z.object({
+        erro: z.string().optional(),
+        evento: z.string().optional(),
+        removidos: z.array(z.string()).optional(),
+        recusadosPagos: z.array(z.string()).optional(),
+        naoEncontrados: z.array(z.string()).optional(),
+      }),
+    },
+    async ({ evento, nomes }) => {
+      const ev = await resolverEvento(evento);
+      if (!ev) return { erro: 'Evento não encontrado.' };
+      const convites = await convitesDoEvento(ev.id);
+
+      const removidos: string[] = [];
+      const recusadosPagos: string[] = [];
+      const naoEncontrados: string[] = [];
+      const processados = new Set<string>();
+
+      for (const nome of nomes) {
+        const alvo = convites.filter((c) => !processados.has(c.id) && nomeMatch(c.nomeConvidado, nome));
+        if (!alvo.length) {
+          naoEncontrados.push(nome);
+          continue;
+        }
+        for (const c of alvo) {
+          processados.add(c.id);
+          if (c.pagamento === 'PAGO') {
+            await db
+              .collection('convites_evento')
+              .doc(c.id)
+              .update({ rsvp: 'RECUSADO', respondidoEm: Timestamp.now() });
+            recusadosPagos.push(c.nomeConvidado);
+            if (ctx.config.grupoChefiaJid) {
+              await enqueueWhatsapp({
+                to: ctx.config.grupoChefiaJid,
+                kind: 'text',
+                text:
+                  `↩️ Convite de ${c.nomeConvidado} para "${ev.titulo}" removido com ` +
+                  `pagamento já registrado (R$ ${(c.valor ?? 0).toFixed(2).replace('.', ',')}). ` +
+                  `Verificar estorno.`,
+              });
+            }
+          } else {
+            await db.collection('convites_evento').doc(c.id).delete();
+            removidos.push(c.nomeConvidado);
+          }
+        }
+      }
+      return { evento: ev.titulo, removidos, recusadosPagos, naoEncontrados };
     },
   );
 }
@@ -1219,6 +1346,8 @@ export function buildTools(ctx: ToolContext) {
         consultarConvidadosEvento(),
         convidarParticipantesEvento(),
         enviarConvitesEventoTool(ctx),
+        removerConvidadosEvento(ctx),
+        dispensarPagamentoEvento(),
         darBaixaPagamentoEvento(),
         escalarParaChefia(ctx),
       ];

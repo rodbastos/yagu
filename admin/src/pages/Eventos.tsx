@@ -34,11 +34,13 @@ const tonePgto: Record<StatusPagamentoConvite, 'green' | 'yellow' | 'slate'> = {
   PAGO: 'green',
   PENDENTE: 'yellow',
   NAO_EXIGIDO: 'slate',
+  ISENTO: 'slate',
 };
 const rotuloPgto: Record<StatusPagamentoConvite, string> = {
   PAGO: 'PAGO',
   PENDENTE: 'PENDENTE',
   NAO_EXIGIDO: 'grátis',
+  ISENTO: 'isento',
 };
 
 export function Eventos() {
@@ -208,6 +210,7 @@ function ConvidadosModal({
   onAtualizar: () => Promise<void>;
 }) {
   const [selecionados, setSelecionados] = useState<string[]>([]);
+  const [selecionadosChefes, setSelecionadosChefes] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
 
   const respPorId = new Map(responsaveis.map((r) => [r.id, r]));
@@ -219,25 +222,32 @@ function ConvidadosModal({
   );
   const opcoes = elegiveis.map((i) => ({ value: i.id, label: `${i.nome} (${i.ramo})` }));
 
+  const chefesConvidados = new Set(convites.map((c) => c.chefeId).filter(Boolean));
+  const chefesElegiveis = responsaveis.filter(
+    (r) => r.isChefe && r.telefone && !chefesConvidados.has(r.id),
+  );
+  const opcoesChefes = chefesElegiveis.map((r) => ({ value: r.id, label: r.nome }));
+
   const confirmados = convites.filter((c) => c.rsvp === 'CONFIRMADO').length;
   const pagos = convites.filter((c) => c.pagamento === 'PAGO').length;
   const emAberto = convites
     .filter((c) => c.pagamento === 'PENDENTE')
     .reduce((s, c) => s + (c.valor ?? 0), 0);
 
-  async function adicionar(ids: string[]) {
-    if (!ids.length) return;
+  async function adicionar(inscritoIds: string[], chefeIds: string[] = []) {
+    if (!inscritoIds.length && !chefeIds.length) return;
     const fn = httpsCallable<
-      { eventoId: string; inscritoIds: string[] },
+      { eventoId: string; inscritoIds: string[]; chefeIds: string[] },
       { criados: number; existentes: number; semPagador: string[] }
     >(functions, 'convidarInscritosEvento');
-    const r = await fn({ eventoId: evento.id, inscritoIds: ids });
+    const r = await fn({ eventoId: evento.id, inscritoIds, chefeIds });
     setMsg(
       `Convites criados: ${r.data.criados}.` +
         (r.data.existentes ? ` ${r.data.existentes} já existiam.` : '') +
         (r.data.semPagador.length ? ` Sem responsável/telefone: ${r.data.semPagador.join(', ')}.` : ''),
     );
     setSelecionados([]);
+    setSelecionadosChefes([]);
     await onAtualizar();
   }
 
@@ -272,6 +282,11 @@ function ConvidadosModal({
     await onAtualizar();
   }
 
+  async function dispensar(c: ConviteDoc) {
+    await updateDoc(doc(db, 'convites_evento', c.id), { pagamento: 'ISENTO' });
+    await onAtualizar();
+  }
+
   async function removerConvite(c: ConviteDoc) {
     if (confirm(`Remover o convite de ${c.nomeConvidado}?`)) {
       await deleteDoc(doc(db, 'convites_evento', c.id));
@@ -291,9 +306,14 @@ function ConvidadosModal({
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <MultiSelect options={opcoes} selected={selecionados} placeholder="Adicionar inscritos…"
           onChange={setSelecionados} />
-        <Btn onClick={() => adicionar(selecionados)} disabled={!selecionados.length}>Adicionar</Btn>
+        <MultiSelect options={opcoesChefes} selected={selecionadosChefes} placeholder="Adicionar chefes…"
+          onChange={setSelecionadosChefes} />
+        <Btn onClick={() => adicionar(selecionados, selecionadosChefes)}
+          disabled={!selecionados.length && !selecionadosChefes.length}>Adicionar</Btn>
         <Btn variant="ghost" onClick={() => adicionar(elegiveis.map((i) => i.id))}
           disabled={!elegiveis.length}>Todos do(s) ramo(s)</Btn>
+        <Btn variant="ghost" onClick={() => adicionar([], chefesElegiveis.map((r) => r.id))}
+          disabled={!chefesElegiveis.length}>Todos os chefes</Btn>
         <div className="ml-auto flex gap-2">
           <Btn variant="ghost" onClick={() => void enviarConvites()}>Enviar convites</Btn>
           <Btn variant="ghost" onClick={() =>
@@ -322,7 +342,10 @@ function ConvidadosModal({
         <tbody>
           {ordenados.map((c) => (
             <tr key={c.id} className="border-b last:border-0">
-              <td className="p-2 font-medium">{c.nomeConvidado}</td>
+              <td className="p-2 font-medium">
+                {c.nomeConvidado}
+                {c.chefeId && <> <Badge tone="slate">chefia</Badge></>}
+              </td>
               <td className="p-2">{respPorId.get(c.responsavelId)?.nome ?? '—'}</td>
               <td className="p-2">
                 <select className="rounded border border-slate-300 px-1 py-0.5 text-xs" value={c.rsvp}
@@ -343,6 +366,7 @@ function ConvidadosModal({
                     <Btn variant="ghost" onClick={() => void enviarConvites(c.id)}>Reenviar</Btn>
                   )}
                   {c.pagamento === 'PENDENTE' && <Btn onClick={() => baixar(c)}>Baixar</Btn>}
+                  {c.pagamento === 'PENDENTE' && <Btn variant="ghost" onClick={() => dispensar(c)}>Dispensar</Btn>}
                   {c.pagamento === 'PAGO' && <Btn variant="ghost" onClick={() => estornar(c)}>Estornar</Btn>}
                   <Btn variant="danger" onClick={() => removerConvite(c)}>Remover</Btn>
                 </div>
