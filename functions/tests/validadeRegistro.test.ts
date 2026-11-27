@@ -3,6 +3,7 @@ import {
   deveAvisar,
   diasParaVencer,
   formatarData,
+  parseDataRegistro,
   prazoValidade,
 } from '../src/cron/validadeRegistro';
 
@@ -53,5 +54,29 @@ describe('prazoValidade', () => {
 describe('formatarData', () => {
   it('converte ISO para dd/mm/aaaa', () => {
     expect(formatarData('2027-03-31')).toBe('31/03/2027');
+  });
+});
+
+describe('parseDataRegistro', () => {
+  it('mantém ISO inalterado', () => {
+    expect(parseDataRegistro('2027-04-30')).toBe('2027-04-30');
+  });
+
+  it('converte dd/mm/aaaa para ISO', () => {
+    expect(parseDataRegistro('30/04/2027')).toBe('2027-04-30');
+    expect(parseDataRegistro('31-03-2027')).toBe('2027-03-31');
+  });
+
+  it('ignora espaços ao redor', () => {
+    expect(parseDataRegistro('  30/04/2027 ')).toBe('2027-04-30');
+  });
+
+  it('rejeita formatos desconhecidos e datas inexistentes', () => {
+    expect(parseDataRegistro('')).toBeNull();
+    expect(parseDataRegistro('abc')).toBeNull();
+    expect(parseDataRegistro('04/2027')).toBeNull();
+    expect(parseDataRegistro('31/02/2027')).toBeNull();
+    expect(parseDataRegistro('30/13/2027')).toBeNull();
+    expect(parseDataRegistro('2027-13-01')).toBeNull();
   });
 });

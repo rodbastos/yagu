@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
+  limit,
+  query,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import Papa from 'papaparse';
@@ -112,6 +116,35 @@ export function Inscritos() {
 
   async function alternarAtivo(i: InscritoDoc) {
     await updateDoc(doc(db, 'inscritos', i.id), { ativo: !i.ativo });
+    await carregar();
+  }
+
+  async function apagarInscrito(i: InscritoDoc) {
+    if (!window.confirm(`Apagar definitivamente o registro de ${i.nome}?`)) return;
+    await deleteDoc(doc(db, 'inscritos', i.id));
+    const removidos: string[] = [];
+    const mantidos: string[] = [];
+    for (const respId of i.responsavelIds ?? []) {
+      const aindaVinculados = await getDocs(
+        query(collection(db, 'inscritos'), where('responsavelIds', 'array-contains', respId), limit(1)),
+      );
+      if (!aindaVinculados.empty) continue;
+      const nome = respPorId.get(respId)?.nome ?? respId;
+      const mensalidades = await getDocs(
+        query(collection(db, 'mensalidades'), where('responsavelId', '==', respId), limit(1)),
+      );
+      if (mensalidades.empty) {
+        await deleteDoc(doc(db, 'responsaveis', respId));
+        removidos.push(nome);
+      } else {
+        mantidos.push(nome);
+      }
+    }
+    setMsg(
+      `${i.nome} apagado.` +
+      (removidos.length ? ` Responsáveis sem vínculos apagados: ${removidos.join(', ')}.` : '') +
+      (mantidos.length ? ` Mantidos por terem mensalidades no histórico: ${mantidos.join(', ')}.` : ''),
+    );
     await carregar();
   }
 
@@ -255,6 +288,7 @@ export function Inscritos() {
                   <div className="flex gap-1">
                     <Btn variant="ghost" onClick={() => iniciarEdicao(i)}>Editar</Btn>
                     <Btn variant="ghost" onClick={() => alternarAtivo(i)}>{i.ativo ? 'Desativar' : 'Reativar'}</Btn>
+                    {!i.ativo && <Btn variant="danger" onClick={() => apagarInscrito(i)}>Apagar</Btn>}
                   </div>
                 </td>
               </tr>
@@ -319,7 +353,8 @@ export function Inscritos() {
         Responsáveis recebem a cobrança no WhatsApp; se vazio, o próprio jovem passa a pagar — um responsável é criado
         automaticamente com o telefone dele na próxima cobrança.<br />
         CSV esperado: <code>nomeInscrito;ramo;registroUEB;validadeRegistro;telefoneResponsavel;nomeResponsavel;telefoneInscrito;valorMensalidade</code> (também aceita vírgula).
-        <code>validadeRegistro</code> no formato AAAA-MM-DD — quando o registro vence, o responsável recebe aviso no WhatsApp.
+        <code>validadeRegistro</code> no formato AAAA-MM-DD ou DD/MM/AAAA — quando o registro vence, o responsável recebe aviso no WhatsApp.
+        Inscritos com o mesmo <code>registroUEB</code> (ou nome+ramo) são atualizados, não duplicados.
         Ao menos um telefone é obrigatório; sem <code>telefoneResponsavel</code> o jovem vira seu próprio pagador.
       </p>
     </div>

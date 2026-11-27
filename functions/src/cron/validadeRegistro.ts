@@ -39,6 +39,28 @@ export function formatarData(iso: string): string {
   return `${dia}/${mes}/${ano}`;
 }
 
+/**
+ * Normaliza uma data de registro para ISO "AAAA-MM-DD".
+ * Aceita "AAAA-MM-DD" e "DD/MM/AAAA" (ou "DD-MM-AAAA"). Retorna null se inválida.
+ */
+export function parseDataRegistro(valor: string): string | null {
+  const s = valor.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const br = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(s);
+  const [ano, mes, dia] = iso
+    ? [+iso[1], +iso[2], +iso[3]]
+    : br
+      ? [+br[3], +br[2], +br[1]]
+      : [0, 0, 0];
+  if (!ano) return null;
+  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) {
+    return null;
+  }
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${ano}-${p(mes)}-${p(dia)}`;
+}
+
 function hojeBrasil(): Date {
   return new Date(new Date().toLocaleString('en-US', { timeZone: TIMEZONE }));
 }

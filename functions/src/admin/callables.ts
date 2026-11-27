@@ -4,6 +4,7 @@ import { REGION, SECRETS } from '../config';
 import { db, findOrCreateResponsavel, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
+import { parseDataRegistro } from '../cron/validadeRegistro';
 
 function assertAdmin(req: CallableRequest): void {
   if (!req.auth?.token?.admin) {
@@ -15,7 +16,7 @@ interface ImportLinha {
   nomeInscrito: string;
   ramo: string;
   registroUEB?: string;
-  /** Validade do registro UEB ("AAAA-MM-DD"). */
+  /** Validade do registro UEB — "AAAA-MM-DD" ou "DD/MM/AAAA". */
   validadeRegistro?: string;
   telefoneResponsavel?: string;
   /** Telefone WhatsApp do próprio jovem (persona `jovem` / autopagamento). */
@@ -28,7 +29,9 @@ const RAMOS = ['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro'];
 
 /**
  * Importação em lote (CSV do painel admin).
- * Cria responsável por telefone se não existir; atualiza inscrito com mesmo nome+ramo.
+ * Cria responsável por telefone se não existir. Atualiza inscrito existente com o
+ * mesmo registroUEB (identidade estável — nome pode mudar de grafia) ou, na falta
+ * dele, com mesmo nome+ramo.
  * Sem telefoneResponsavel o inscrito fica sem responsável — na cobrança ele vira
  * seu próprio pagador via telefoneInscrito (ver cobrancaMensal).
  */
@@ -50,13 +53,16 @@ export const importInscritos = onCall(
       try {
         const telResp = String(linha.telefoneResponsavel ?? '').replace(/\D/g, '');
         const telInscrito = String(linha.telefoneInscrito ?? '').replace(/\D/g, '');
-        const validadeRegistro = /^\d{4}-\d{2}-\d{2}$/.test(String(linha.validadeRegistro ?? ''))
-          ? linha.validadeRegistro
-          : null;
+        const validadeBruta = String(linha.validadeRegistro ?? '').trim();
+        const validadeRegistro = validadeBruta ? parseDataRegistro(validadeBruta) : null;
+        if (validadeBruta && !validadeRegistro) {
+          erros.push(`linha ${idx + 1}: validadeRegistro "${validadeBruta}" ignorada (use AAAA-MM-DD ou DD/MM/AAAA)`);
+        }
         if (!linha.nomeInscrito || !RAMOS.includes(linha.ramo) || (!telResp && !telInscrito)) {
           erros.push(`linha ${idx + 1}: nomeInscrito, ramo válido e ao menos um telefone são obrigatórios`);
           continue;
         }
+        const registroUEB = String(linha.registroUEB ?? '').trim() || null;
         let responsavelId: string | undefined;
         if (telResp) {
           responsavelId = respPorTelefone.get(telResp);
@@ -66,17 +72,22 @@ export const importInscritos = onCall(
           }
         }
 
-        const existing = await db
-          .collection('inscritos')
-          .where('nome', '==', linha.nomeInscrito)
-          .where('ramo', '==', linha.ramo)
-          .limit(1)
-          .get();
+        let existing = registroUEB
+          ? await db.collection('inscritos').where('registroUEB', '==', registroUEB).limit(1).get()
+          : null;
+        if (!existing || existing.empty) {
+          existing = await db
+            .collection('inscritos')
+            .where('nome', '==', linha.nomeInscrito)
+            .where('ramo', '==', linha.ramo)
+            .limit(1)
+            .get();
+        }
         if (existing.empty) {
           await db.collection('inscritos').add({
             nome: linha.nomeInscrito,
             ramo: linha.ramo,
-            registroUEB: linha.registroUEB ?? null,
+            registroUEB,
             validadeRegistro,
             telefone: telInscrito || null,
             ativo: true,
@@ -89,11 +100,14 @@ export const importInscritos = onCall(
           const ids = new Set(data.responsavelIds ?? []);
           if (responsavelId) ids.add(responsavelId);
           await existing.docs[0].ref.update({
+            nome: linha.nomeInscrito,
+            ramo: linha.ramo,
             responsavelIds: [...ids],
             ativo: true,
-            registroUEB: linha.registroUEB ?? data.registroUEB ?? null,
+            registroUEB: registroUEB ?? data.registroUEB ?? null,
             validadeRegistro: validadeRegistro ?? data.validadeRegistro ?? null,
             telefone: telInscrito || data.telefone || null,
+            valorMensalidade: linha.valorMensalidade ?? data.valorMensalidade ?? null,
           });
           atualizados++;
         }
