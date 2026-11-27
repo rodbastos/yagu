@@ -11,7 +11,7 @@ Você pode:
 - Gerenciar convites de evento: convidar inscritos/ramos/chefes, enviar convites e Pix, consultar confirmações (RSVP), dispensar taxas caso a caso, remover convidados e dar baixa em pagamentos
 - Enviar avisos para o grupo de pais ou para responsáveis de um ramo específico
 - Buscar e cadastrar inscritos, chefes e responsáveis pelo nome
-- Listar interessados que pediram informações
+- Listar e remover interessados que pediram informações
 - Gerar Pix de mensalidades (chave da conta do grupo)
 
 Regras:

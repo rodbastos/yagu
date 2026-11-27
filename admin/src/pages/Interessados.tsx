@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { collection, doc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Interessado, StatusInteressado } from '../types';
-import { Badge, PageTitle } from '../components/ui';
+import { Badge, Btn, PageTitle } from '../components/ui';
 
 type InteressadoDoc = Interessado & { id: string };
 
@@ -21,6 +21,12 @@ export function Interessados() {
 
   async function mudarStatus(i: InteressadoDoc, status: StatusInteressado) {
     await updateDoc(doc(db, 'interessados', i.id), { status });
+    await carregar();
+  }
+
+  async function apagarInteressado(i: InteressadoDoc) {
+    if (!window.confirm(`Apagar definitivamente o registro de ${i.nome ?? i.telefone}?`)) return;
+    await deleteDoc(doc(db, 'interessados', i.id));
     await carregar();
   }
 
@@ -50,10 +56,13 @@ export function Interessados() {
                 </Badge>
               </td>
               <td className="p-3">
-                <select className="rounded border border-slate-300 px-2 py-1 text-sm" value={i.status}
-                  onChange={(e) => mudarStatus(i, e.target.value as StatusInteressado)}>
-                  {statusList.map((s) => <option key={s}>{s}</option>)}
-                </select>
+                <div className="flex items-center gap-2">
+                  <select className="rounded border border-slate-300 px-2 py-1 text-sm" value={i.status}
+                    onChange={(e) => mudarStatus(i, e.target.value as StatusInteressado)}>
+                    {statusList.map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                  <Btn variant="danger" onClick={() => apagarInteressado(i)}>Apagar</Btn>
+                </div>
               </td>
             </tr>
           ))}

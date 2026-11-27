@@ -771,6 +771,53 @@ function listarInteressados() {
   );
 }
 
+function removerInteressado() {
+  return ai.defineTool(
+    {
+      name: 'removerInteressado',
+      description:
+        'Apaga registros de interessado pelo telefone (remove todos os registros desse número, inclusive duplicados) ou pelo nome. Para manter o histórico sem apagar, use listarInteressados e peça para arquivar no painel.',
+      inputSchema: z.object({
+        telefone: z.string().optional().describe('Telefone do interessado.'),
+        nome: z.string().optional().describe('Nome ou parte do nome (se o telefone for omitido).'),
+      }),
+      outputSchema: z.object({
+        removidos: z.number(),
+        erro: z.string().optional(),
+        opcoes: z.array(z.object({ nome: z.string(), telefone: z.string() })).optional(),
+      }),
+    },
+    async ({ telefone, nome }) => {
+      if (!telefone && !nome) {
+        return { removidos: 0, erro: 'Informe telefone ou nome.' };
+      }
+      const snap = await db.collection('interessados').get();
+      const alvos = snap.docs.filter((d) => {
+        const i = d.data() as Interessado;
+        if (telefone) return variantesTelefone(telefone).includes(i.telefone);
+        return i.nome ? nomeMatch(i.nome, nome!) : false;
+      });
+      if (!alvos.length) return { removidos: 0, erro: 'Nenhum interessado encontrado.' };
+
+      // Só por nome e mais de uma pessoa → pede o telefone para especificar.
+      const telefones = new Set(alvos.map((d) => (d.data() as Interessado).telefone));
+      if (!telefone && telefones.size > 1) {
+        return {
+          removidos: 0,
+          erro: 'Mais de um interessado corresponde — informe o telefone.',
+          opcoes: alvos.map((d) => {
+            const i = d.data() as Interessado;
+            return { nome: i.nome ?? '—', telefone: i.telefone };
+          }),
+        };
+      }
+
+      await Promise.all(alvos.map((d) => d.ref.delete()));
+      return { removidos: alvos.length };
+    },
+  );
+}
+
 function resumoInadimplencia() {
   return ai.defineTool(
     {
@@ -1384,6 +1431,7 @@ export function buildTools(ctx: ToolContext) {
         darBaixaMensalidade(),
         cadastrarInscrito(),
         listarInteressados(),
+        removerInteressado(),
         resumoInadimplencia(),
         consultarConvidadosEvento(),
         convidarParticipantesEvento(),
