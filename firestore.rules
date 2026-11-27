@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Somente usuários autenticados com custom claim admin acessam o painel.
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
+    // Dados operacionais do grupo: leitura/escrita apenas para admins.
+    match /inscritos/{doc} {
+      allow read, write: if isAdmin();
+    }
+    match /responsaveis/{doc} {
+      allow read, write: if isAdmin();
+    }
+    match /mensalidades/{doc} {
+      allow read, write: if isAdmin();
+    }
+    match /eventos/{doc} {
+      allow read, write: if isAdmin();
+    }
+    match /interessados/{doc} {
+      allow read, write: if isAdmin();
+    }
+
+    // Configurações do grupo (chave Pix, JIDs, FAQ): leitura p/ admin; escrita p/ admin.
+    match /config/{doc} {
+      allow read, write: if isAdmin();
+    }
+
+    // Histórico de chat e dedup de webhook: somente backend (Admin SDK ignora rules).
+    match /sessoes_chat/{doc} {
+      allow read, write: if false;
+      match /mensagens/{msg} {
+        allow read, write: if false;
+      }
+    }
+    match /processed_messages/{doc} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

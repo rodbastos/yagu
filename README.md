@@ -1,0 +1,78 @@
+# 🐆 Yagu
+
+Assistente de WhatsApp com IA para **Grupos Escoteiros**, construído sobre Firebase (100% dentro do free tier).
+
+O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via Firebase Genkit) com **personas distintas** — cada tipo de usuário recebe um system prompt e um conjunto de ferramentas diferente.
+
+## O que ele faz
+
+- 💬 **Atende no WhatsApp** (Evolution API) com 4 personas:
+  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos
+  - **Responsável** — consulta mensalidades, pede o Pix, vê eventos dos filhos
+  - **Jovem** — eventos e informações do grupo, sem dados financeiros (safeguarding)
+  - **Curioso** — FAQ do grupo e captura de interesse para a chefia retornar
+- 💰 **Cobrança mensal automática**: QR Code Pix gerado localmente (BR Code, sem gateway) + copia-e-cola, enviados no dia configurado com rate limiting (~3s/mensagem via Cloud Tasks)
+- 📸 **Baixa automática por comprovante**: o pai manda foto/PDF do comprovante Pix, o Gemini extrai valor/recebedor/E2E e dá baixa no Firestore
+- 📅 **Calendário**: lembretes de eventos (T-7 e T-1) e resumo semanal no grupo da chefia
+- 🖥️ **Painel admin web** (Firebase Hosting): CRUD de inscritos/responsáveis, importação/exportação CSV, controle de mensalidades, eventos, interessados e configurações
+
+## Arquitetura
+
+```
+WhatsApp Business (chip dedicado)
+      │
+Evolution API ──► evolutionWebhook (Cloud Function, 2ª gen)
+   (VM e2-micro        │
+   Docker+Postgres     ├─► personas.ts → system prompt por perfil
+   +Redis)             ├─► Genkit + Gemini 2.5 Flash + tools por papel
+                      ├─► Firestore (inscritos, responsáveis, mensalidades,
+                      │              eventos, interessados, sessões, config)
+                      ├─► Cloud Scheduler → crons (cobrança, lembretes, resumo)
+                      └─► Cloud Tasks → fila de envio ~3s/mensagem
+```
+
+| Camada | Tecnologia |
+|---|---|
+| Canal WhatsApp | Evolution API v2 (Baileys) em VM e2-micro Always Free |
+| Orquestração | Cloud Functions 2ª gen (Node 22, TypeScript) |
+| Cérebro | Firebase Genkit + `@genkit-ai/google-genai` (Gemini via API key do AI Studio) |
+| Banco | Cloud Firestore |
+| Agendamentos | Cloud Scheduler (`onSchedule`) |
+| Fila/rate limit | Cloud Tasks (`onTaskDispatched`, 0.3 msg/s) |
+| Pix | `pix-utils` (BR Code estático + txid) + `qrcode` — custo zero |
+| Admin | React 19 + Vite + Tailwind 4 no Firebase Hosting |
+| CI/CD | GitHub Actions (CI em PR, deploy em `main`) |
+
+## Estrutura
+
+```
+functions/    Cloud Functions: webhook, agente, tools, pix, crons, callables admin
+admin/        Painel web (React + Vite + Tailwind)
+evolution/    docker-compose + script de setup da VM
+scripts/      set-admin.ts (conceder claim admin)
+docs/         setup.md (provisionamento completo) · adopt.md (outros grupos)
+.github/      Workflows CI/CD
+```
+
+## Quickstart
+
+1. **Provisionamento completo**: siga [`docs/setup.md`](docs/setup.md) — Firebase, secrets, VM da Evolution, pareamento do WhatsApp Business, config inicial.
+2. **Outro grupo quer usar?**: veja [`docs/adopt.md`](docs/adopt.md).
+
+### Desenvolvimento local
+
+```bash
+cd functions && npm install && npm run build && npm test   # functions
+cd admin && npm install && npm run dev                     # painel (precisa de .env)
+firebase emulators:start                                   # emuladores
+```
+
+## Segurança e LGPD
+
+- Nenhum segredo no código: `GEMINI_API_KEY`, tokens da Evolution e o secret do webhook ficam no **Secret Manager**; chave Pix e JIDs no doc `config/app` do Firestore (acesso só para admins).
+- O painel exige login Google + custom claim `admin`.
+- **Dados de menores**: o cadastro do telefone do jovem (persona `jovem`) deve ter consentimento dos responsáveis; é possível desligar com `config.app.atenderJovens = false`. O bot nunca expõe dados financeiros ou de terceiros a jovens.
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).

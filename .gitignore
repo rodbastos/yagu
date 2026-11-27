@@ -1,0 +1,38 @@
+# Node
+node_modules/
+npm-debug.log*
+*.tsbuildinfo
+
+# Builds
+dist/
+lib/
+*.local
+
+# Env / secrets — NUNCA commitar
+.env
+.env.*
+!.env.example
+*.serviceaccount.json
+service-account*.json
+firebase-adminsdk*.json
+
+# Firebase
+.firebase/
+.firebaserc.local
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+functions/lib/
+
+# Devin local
+.devin/config.local.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+Thumbs.db
+.DS_Store
+nul

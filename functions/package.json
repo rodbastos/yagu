@@ -1,0 +1,40 @@
+{
+  "name": "yagu-functions",
+  "version": "0.1.0",
+  "description": "Yagu — assistente de WhatsApp (Genkit + Gemini + Evolution API) para Grupos Escoteiros",
+  "main": "lib/index.js",
+  "scripts": {
+    "lint": "eslint .",
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions,firestore",
+    "shell": "npm run build && firebase functions:shell",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "@genkit-ai/google-genai": "^1.44.0",
+    "@google-cloud/firestore": "^9.1.0",
+    "dayjs": "^1.11.23",
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "genkit": "^1.44.0",
+    "pix-utils": "^2.8.2",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@types/node": "^20.19.0",
+    "@types/qrcode": "^1.5.5",
+    "eslint": "^9.39.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.46.0",
+    "vitest": "^3.2.4"
+  },
+  "private": true
+}

@@ -1,0 +1,548 @@
+import { z } from 'genkit';
+import { Query, DocumentSnapshot } from 'firebase-admin/firestore';
+import { ai } from './genkit';
+import {
+  AppConfig,
+  db,
+  Evento,
+  Inscrito,
+  Mensalidade,
+  Persona,
+  Responsavel,
+  Timestamp,
+} from '../firestore';
+import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
+import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
+import { mensalidadesEmAberto } from '../payments/receipt';
+
+export interface ToolContext {
+  persona: Persona;
+  /** Telefone do remetente (somente dígitos). */
+  telefone: string;
+  /** JID para onde responder (telefone em privado, JID do grupo em comando de grupo). */
+  replyTo: string;
+  responsavel?: (Responsavel & { id: string }) | null;
+  inscrito?: (Inscrito & { id: string }) | null;
+  config: AppConfig;
+}
+
+const COMPETENCIA = z
+  .string()
+  .regex(/^\d{4}-\d{2}$/)
+  .optional()
+  .describe('Competência "AAAA-MM". Omita para a mais recente em aberto.');
+
+// ---------------------------------------------------------------------------
+// Tools de leitura
+// ---------------------------------------------------------------------------
+
+function consultarMensalidades(ctx: ToolContext) {
+  const isChefia = ctx.persona === 'chefia';
+  return ai.defineTool(
+    {
+      name: 'consultarMensalidades',
+      description: isChefia
+        ? 'Lista mensalidades (status, valor, competência). Chefia pode consultar qualquer responsável.'
+        : 'Consulta o status das suas mensalidades (pendente, paga, atrasada, valor e vencimento).',
+      inputSchema: z.object({
+        competencia: COMPETENCIA,
+        telefoneResponsavel: isChefia
+          ? z.string().optional().describe('Telefone do responsável (somente chefia).')
+          : z.never().optional(),
+      }),
+      outputSchema: z.object({
+        mensalidades: z.array(
+          z.object({
+            competencia: z.string(),
+            valor: z.number(),
+            status: z.string(),
+            vencimento: z.string().optional(),
+          }),
+        ),
+      }),
+    },
+    async ({ competencia, telefoneResponsavel }) => {
+      let responsavelId = ctx.responsavel?.id;
+      if (isChefia && telefoneResponsavel) {
+        const tel = telefoneResponsavel.replace(/\D/g, '');
+        const snap = await db
+          .collection('responsaveis')
+          .where('telefone', '==', tel)
+          .limit(1)
+          .get();
+        responsavelId = snap.empty ? undefined : snap.docs[0].id;
+        if (!responsavelId) return { mensalidades: [] };
+      }
+      if (!responsavelId) return { mensalidades: [] };
+
+      let query = db
+        .collection('mensalidades')
+        .where('responsavelId', '==', responsavelId)
+        .orderBy('competencia', 'desc')
+        .limit(12) as Query;
+      if (competencia) {
+        query = query.where('competencia', '==', competencia);
+      }
+      const snap = await query.get();
+      return {
+        mensalidades: snap.docs.map((d) => {
+          const m = d.data() as Mensalidade;
+          return {
+            competencia: m.competencia,
+            valor: m.valor,
+            status: m.status,
+            vencimento: m.vencimento?.toDate().toLocaleDateString('pt-BR'),
+          };
+        }),
+      };
+    },
+  );
+}
+
+function gerarPixMensalidade(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'gerarPixMensalidade',
+      description:
+        'Gera e envia o QR Code Pix + código copia-e-cola de uma mensalidade em aberto para o solicitante.',
+      inputSchema: z.object({ competencia: COMPETENCIA }),
+      outputSchema: z.object({
+        enviado: z.boolean(),
+        competencia: z.string().optional(),
+        valor: z.number().optional(),
+        motivo: z.string().optional(),
+      }),
+    },
+    async ({ competencia }) => {
+      if (!ctx.responsavel) {
+        return { enviado: false, motivo: 'Responsável não identificado.' };
+      }
+      let alvo: (Mensalidade & { id: string }) | undefined;
+      const abertas = await mensalidadesEmAberto(ctx.responsavel.id);
+      if (competencia) {
+        alvo = abertas.find((m) => m.competencia === competencia);
+      } else {
+        alvo = abertas.sort((a, b) => a.competencia.localeCompare(b.competencia))[0];
+      }
+      if (!alvo) {
+        return { enviado: false, motivo: 'Nenhuma mensalidade em aberto para essa competência.' };
+      }
+      const { copiaECola, qrPngBase64 } = await gerarOuAtualizarPix(alvo.id, alvo, ctx.config);
+      await enviarCobrancaPix({
+        telefone: ctx.telefone,
+        nomeResponsavel: ctx.responsavel.nome,
+        copiaECola,
+        qrPngBase64,
+        valor: alvo.valor,
+        competencia: alvo.competencia,
+      });
+      return { enviado: true, competencia: alvo.competencia, valor: alvo.valor };
+    },
+  );
+}
+
+function listarEventos(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'listarEventos',
+      description: 'Lista os próximos eventos do calendário do grupo (título, data, local, o que levar).',
+      inputSchema: z.object({
+        quantidade: z.number().int().min(1).max(10).optional().describe('Quantidade máxima (default 5).'),
+      }),
+      outputSchema: z.object({
+        eventos: z.array(
+          z.object({
+            titulo: z.string(),
+            data: z.string(),
+            local: z.string().optional(),
+            descricao: z.string().optional(),
+          }),
+        ),
+      }),
+    },
+    async ({ quantidade }) => {
+      const snap = await db
+        .collection('eventos')
+        .where('dataInicio', '>=', Timestamp.now())
+        .orderBy('dataInicio', 'asc')
+        .limit(quantidade ?? 5)
+        .get();
+
+      // Ramo relevante para filtrar eventos direcionados.
+      let ramos: string[] = [];
+      if (ctx.inscrito) {
+        ramos = [ctx.inscrito.ramo];
+      } else if (ctx.responsavel) {
+        const filhos = await db
+          .collection('inscritos')
+          .where('responsavelIds', 'array-contains', ctx.responsavel.id)
+          .where('ativo', '==', true)
+          .get();
+        ramos = filhos.docs.map((d) => (d.data() as Inscrito).ramo);
+      }
+
+      const eventos = snap.docs
+        .map((d) => d.data() as Evento)
+        .filter(
+          (e) =>
+            ctx.persona === 'chefia' ||
+            ctx.persona === 'curioso' ||
+            e.ramos.includes('Todos') ||
+            e.ramos.some((r) => ramos.includes(r)),
+        )
+        .map((e) => ({
+          titulo: e.titulo,
+          data: e.dataInicio.toDate().toLocaleDateString('pt-BR'),
+          local: e.local,
+          descricao: e.descricao,
+        }));
+      return { eventos };
+    },
+  );
+}
+
+function infoGrupo(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'infoGrupo',
+      description: 'Retorna informações institucionais do grupo: horários, endereço, como ingressar, ramos.',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ info: z.string() }),
+    },
+    async () => ({
+      info:
+        ctx.config.infoGrupo ??
+        `O ${ctx.config.nomeGrupo} é um Grupo Escoteiro. Para mais informações, fale com a chefia.`,
+    }),
+  );
+}
+
+function registrarInteresse(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'registrarInteresse',
+      description:
+        'Registra uma pessoa interessada em ingressar no grupo para a chefia retornar o contato.',
+      inputSchema: z.object({
+        nome: z.string().optional().describe('Nome informado pela pessoa.'),
+        mensagem: z.string().describe('Resumo do interesse (ex.: "quer inscrever o filho de 9 anos").'),
+      }),
+      outputSchema: z.object({ registrado: z.boolean() }),
+    },
+    async ({ nome, mensagem }) => {
+      await db.collection('interessados').add({
+        nome: nome ?? ctx.telefone,
+        telefone: ctx.telefone,
+        mensagem,
+        criadoEm: Timestamp.now(),
+        status: 'NOVO',
+      });
+      if (ctx.config.grupoChefiaJid) {
+        await enqueueWhatsapp({
+          to: ctx.config.grupoChefiaJid,
+          kind: 'text',
+          text: `🆕 Novo interessado: ${nome ?? ctx.telefone} (${ctx.telefone}) — ${mensagem}`,
+        });
+      }
+      return { registrado: true };
+    },
+  );
+}
+
+function escalarParaChefia(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'escalarParaChefia',
+      description:
+        'Encaminha um assunto para o grupo da chefia quando a dúvida/situação está fora do seu alcance.',
+      inputSchema: z.object({
+        assunto: z.string(),
+        resumo: z.string().describe('Resumo do que a pessoa precisa.'),
+      }),
+      outputSchema: z.object({ enviado: z.boolean() }),
+    },
+    async ({ assunto, resumo }) => {
+      if (!ctx.config.grupoChefiaJid) return { enviado: false };
+      const origem = ctx.responsavel?.nome ?? ctx.inscrito?.nome ?? ctx.telefone;
+      await enqueueWhatsapp({
+        to: ctx.config.grupoChefiaJid,
+        kind: 'text',
+        text: `📨 [${assunto}] ${origem} (${ctx.telefone}): ${resumo}`,
+      });
+      return { enviado: true };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tools de escrita — somente chefia
+// ---------------------------------------------------------------------------
+
+function cadastrarEvento() {
+  return ai.defineTool(
+    {
+      name: 'cadastrarEvento',
+      description: 'Cadastra um evento no calendário do grupo.',
+      inputSchema: z.object({
+        titulo: z.string(),
+        data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Data ISO AAAA-MM-DD.'),
+        dataFim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        ramos: z.array(z.string()).optional().describe('["Todos"] ou lista: Lobinho, Escoteiro, Senior, Pioneiro.'),
+        local: z.string().optional(),
+        descricao: z.string().optional().describe('O que levar, observações.'),
+      }),
+      outputSchema: z.object({ eventoId: z.string() }),
+    },
+    async (input) => {
+      const ref = await db.collection('eventos').add({
+        titulo: input.titulo,
+        dataInicio: Timestamp.fromDate(new Date(`${input.data}T12:00:00-03:00`)),
+        dataFim: input.dataFim ? Timestamp.fromDate(new Date(`${input.dataFim}T12:00:00-03:00`)) : null,
+        ramos: input.ramos?.length ? input.ramos : ['Todos'],
+        local: input.local ?? null,
+        descricao: input.descricao ?? null,
+      });
+      return { eventoId: ref.id };
+    },
+  );
+}
+
+function enviarAviso(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'enviarAviso',
+      description:
+        'Envia um aviso para o grupo de pais, para os responsáveis de um ramo, ou para um telefone específico.',
+      inputSchema: z.object({
+        destino: z.enum(['grupo_pais', 'ramo', 'telefone']),
+        ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']).optional(),
+        telefone: z.string().optional(),
+        texto: z.string().describe('Texto do aviso.'),
+      }),
+      outputSchema: z.object({ destinatarios: z.number() }),
+    },
+    async ({ destino, ramo, telefone, texto }) => {
+      if (destino === 'grupo_pais') {
+        if (!ctx.config.grupoPaisJid) return { destinatarios: 0 };
+        await enqueueWhatsapp({ to: ctx.config.grupoPaisJid, kind: 'text', text: `📢 ${texto}` });
+        return { destinatarios: 1 };
+      }
+      if (destino === 'telefone' && telefone) {
+        await enqueueWhatsapp({ to: telefone.replace(/\D/g, ''), kind: 'text', text: `📢 ${texto}` });
+        return { destinatarios: 1 };
+      }
+      if (destino === 'ramo' && ramo) {
+        const inscritos = await db
+          .collection('inscritos')
+          .where('ramo', '==', ramo)
+          .where('ativo', '==', true)
+          .get();
+        const responsavelIds = new Set<string>();
+        inscritos.docs.forEach((d) =>
+          ((d.data() as Inscrito).responsavelIds ?? []).forEach((r) => responsavelIds.add(r)),
+        );
+        let count = 0;
+        for (const rid of responsavelIds) {
+          const resp = (await db.collection('responsaveis').doc(rid).get()).data() as
+            | Responsavel
+            | undefined;
+          if (resp?.telefone) {
+            await enqueueWhatsapp({ to: resp.telefone, kind: 'text', text: `📢 ${texto}` });
+            count++;
+          }
+        }
+        return { destinatarios: count };
+      }
+      return { destinatarios: 0 };
+    },
+  );
+}
+
+function darBaixaMensalidade() {
+  return ai.defineTool(
+    {
+      name: 'darBaixaMensalidade',
+      description: 'Marca uma mensalidade como PAGO (baixa manual pela chefia).',
+      inputSchema: z.object({
+        telefoneResponsavel: z.string().describe('Telefone do responsável.'),
+        competencia: COMPETENCIA,
+      }),
+      outputSchema: z.object({ baixada: z.boolean(), competencia: z.string().optional() }),
+    },
+    async ({ telefoneResponsavel, competencia }) => {
+      const tel = telefoneResponsavel.replace(/\D/g, '');
+      const resp = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
+      if (resp.empty) return { baixada: false };
+      const responsavelId = resp.docs[0].id;
+
+      let docSnap: DocumentSnapshot | null = null;
+      if (competencia) {
+        const d = await db.collection('mensalidades').doc(`${responsavelId}_${competencia}`).get();
+        docSnap = d.exists ? d : null;
+      } else {
+        const q = await db
+          .collection('mensalidades')
+          .where('responsavelId', '==', responsavelId)
+          .where('status', 'in', ['PENDENTE', 'ATRASADO'])
+          .orderBy('competencia', 'desc')
+          .limit(1)
+          .get();
+        docSnap = q.empty ? null : q.docs[0];
+      }
+      if (!docSnap) return { baixada: false };
+      const data = docSnap.data() as Mensalidade;
+      await db
+        .collection('mensalidades')
+        .doc(docSnap.id)
+        .update({ status: 'PAGO', pagoEm: Timestamp.now() });
+      return { baixada: true, competencia: data.competencia };
+    },
+  );
+}
+
+function cadastrarInscrito() {
+  return ai.defineTool(
+    {
+      name: 'cadastrarInscrito',
+      description: 'Cadastra um jovem inscrito e (se necessário) o responsável pelo telefone.',
+      inputSchema: z.object({
+        nome: z.string(),
+        ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']),
+        telefoneResponsavel: z.string().describe('Telefone WhatsApp do responsável.'),
+        nomeResponsavel: z.string().optional(),
+        valorMensalidade: z.number().optional(),
+      }),
+      outputSchema: z.object({ inscritoId: z.string(), responsavelId: z.string() }),
+    },
+    async (input) => {
+      const tel = input.telefoneResponsavel.replace(/\D/g, '');
+      let responsavelId: string;
+      const existing = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
+      if (existing.empty) {
+        const ref = await db.collection('responsaveis').add({
+          nome: input.nomeResponsavel ?? 'Responsável',
+          telefone: tel,
+          isChefe: false,
+        });
+        responsavelId = ref.id;
+      } else {
+        responsavelId = existing.docs[0].id;
+      }
+      const ref = await db.collection('inscritos').add({
+        nome: input.nome,
+        ramo: input.ramo,
+        ativo: true,
+        valorMensalidade: input.valorMensalidade ?? null,
+        responsavelIds: [responsavelId],
+      });
+      return { inscritoId: ref.id, responsavelId };
+    },
+  );
+}
+
+function listarInteressados() {
+  return ai.defineTool(
+    {
+      name: 'listarInteressados',
+      description: 'Lista os interessados recentes que pediram informações sobre o grupo.',
+      inputSchema: z.object({
+        quantidade: z.number().int().min(1).max(20).optional(),
+      }),
+      outputSchema: z.object({
+        interessados: z.array(
+          z.object({ nome: z.string().optional(), telefone: z.string(), mensagem: z.string().optional(), status: z.string() }),
+        ),
+      }),
+    },
+    async ({ quantidade }) => {
+      const snap = await db
+        .collection('interessados')
+        .orderBy('criadoEm', 'desc')
+        .limit(quantidade ?? 10)
+        .get();
+      return {
+        interessados: snap.docs.map((d) => {
+          const i = d.data();
+          return { nome: i.nome, telefone: i.telefone, mensagem: i.mensagem, status: i.status };
+        }),
+      };
+    },
+  );
+}
+
+function resumoInadimplencia() {
+  return ai.defineTool(
+    {
+      name: 'resumoInadimplencia',
+      description: 'Resumo financeiro: quantas mensalidades pendentes/atrasadas/pagas e valor total em aberto.',
+      inputSchema: z.object({ competencia: COMPETENCIA }),
+      outputSchema: z.object({
+        pendentes: z.number(),
+        atrasadas: z.number(),
+        pagas: z.number(),
+        valorEmAberto: z.number(),
+      }),
+    },
+    async ({ competencia }) => {
+      let query: Query = db.collection('mensalidades');
+      if (competencia) query = query.where('competencia', '==', competencia);
+      const snap = await query.get();
+      let pendentes = 0;
+      let atrasadas = 0;
+      let pagas = 0;
+      let valorEmAberto = 0;
+      snap.docs.forEach((d) => {
+        const m = d.data() as Mensalidade;
+        if (m.status === 'PAGO') pagas++;
+        else if (m.status === 'ATRASADO') {
+          atrasadas++;
+          valorEmAberto += m.valor;
+        } else {
+          pendentes++;
+          valorEmAberto += m.valor;
+        }
+      });
+      return { pendentes, atrasadas, pagas, valorEmAberto };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Montagem por persona
+// ---------------------------------------------------------------------------
+
+/**
+ * Retorna o conjunto de tools liberado para a persona do remetente.
+ * Essa função é o "gate" de segurança — tools de escrita só existem
+ * para a chefia.
+ */
+export function buildTools(ctx: ToolContext) {
+  switch (ctx.persona) {
+    case 'chefia':
+      return [
+        consultarMensalidades(ctx),
+        gerarPixMensalidade(ctx),
+        listarEventos(ctx),
+        infoGrupo(ctx),
+        cadastrarEvento(),
+        enviarAviso(ctx),
+        darBaixaMensalidade(),
+        cadastrarInscrito(),
+        listarInteressados(),
+        resumoInadimplencia(),
+        escalarParaChefia(ctx),
+      ];
+    case 'responsavel':
+      return [
+        consultarMensalidades(ctx),
+        gerarPixMensalidade(ctx),
+        listarEventos(ctx),
+        infoGrupo(ctx),
+        escalarParaChefia(ctx),
+      ];
+    case 'jovem':
+      return [listarEventos(ctx), infoGrupo(ctx), escalarParaChefia(ctx)];
+    case 'curioso':
+      return [listarEventos(ctx), infoGrupo(ctx), registrarInteresse(ctx), escalarParaChefia(ctx)];
+  }
+}

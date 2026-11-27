@@ -1,0 +1,60 @@
+# Evolution API v2 + PostgreSQL + Redis
+# Projetada para rodar na VM e2-micro (1GB RAM + 2GB swap — ver setup-vm.sh).
+services:
+  api:
+    container_name: evolution_api
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: always
+    depends_on:
+      - redis
+      - postgres
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks:
+      - evolution-net
+
+  postgres:
+    container_name: evolution_postgres
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_DB: evolution
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=128MB
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - evolution-net
+    expose:
+      - "5432"
+
+  redis:
+    container_name: evolution_redis
+    image: redis:7
+    restart: always
+    command: redis-server --port 6379 --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - evolution_redis:/data
+    networks:
+      - evolution-net
+    expose:
+      - "6379"
+
+volumes:
+  evolution_instances:
+  evolution_redis:
+  postgres_data:
+
+networks:
+  evolution-net:
+    driver: bridge

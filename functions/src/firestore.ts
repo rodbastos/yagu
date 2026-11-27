@@ -1,0 +1,177 @@
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+
+if (!getApps().length) {
+  initializeApp();
+}
+
+export const db = getFirestore();
+export { Timestamp };
+
+// ---------------------------------------------------------------------------
+// Tipos das collections
+// ---------------------------------------------------------------------------
+
+export type Persona = 'chefia' | 'responsavel' | 'jovem' | 'curioso';
+export type Ramo = 'Lobinho' | 'Escoteiro' | 'Senior' | 'Pioneiro';
+export type StatusMensalidade = 'PENDENTE' | 'PAGO' | 'ATRASADO';
+export type StatusInteressado = 'NOVO' | 'CONTATADO' | 'CONVERTIDO' | 'ARQUIVADO';
+
+export interface Inscrito {
+  nome: string;
+  registroUEB?: string;
+  ramo: Ramo;
+  ativo: boolean;
+  /** Sobrescreve o valor padrão da mensalidade; se ausente, usa config.valorMensalidadePadrao. */
+  valorMensalidade?: number;
+  /** Telefone WhatsApp do próprio jovem (opcional) — identifica a persona `jovem`. */
+  telefone?: string;
+  dataNascimento?: string;
+  responsavelIds: string[];
+}
+
+export interface Responsavel {
+  nome: string;
+  /** Apenas dígitos com DDI+DDD, ex.: "5512999999999". Chave de busca do WhatsApp. */
+  telefone: string;
+  isChefe: boolean;
+}
+
+export interface Mensalidade {
+  responsavelId: string;
+  /** "2026-11" */
+  competencia: string;
+  valor: number;
+  status: StatusMensalidade;
+  pixTxid?: string;
+  pixCopiaECola?: string;
+  vencimento?: Timestamp;
+  pagoEm?: Timestamp;
+  comprovanteE2E?: string;
+  criadoEm: Timestamp;
+}
+
+export interface Evento {
+  titulo: string;
+  dataInicio: Timestamp;
+  dataFim?: Timestamp;
+  /** ["Todos"] ou lista de ramos. */
+  ramos: string[];
+  descricao?: string;
+  local?: string;
+}
+
+export interface Interessado {
+  nome?: string;
+  telefone: string;
+  mensagem?: string;
+  criadoEm: Timestamp;
+  status: StatusInteressado;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'model';
+  text: string;
+  timestamp: Timestamp;
+}
+
+export interface AppConfig {
+  nomeGrupo: string;
+  /** Chave Pix da conta do grupo (ex.: CNPJ, e-mail ou EVP da Caixa). */
+  chavePix: string;
+  nomeRecebedor: string;
+  cidadeRecebedor: string;
+  valorMensalidadePadrao: number;
+  /** Dia do mês em que a cobrança é disparada (1-28). */
+  diaCobranca: number;
+  /** Dia do mês do vencimento (1-28). */
+  diaVencimento: number;
+  /** JID do grupo WhatsApp da chefia (ex.: "12036...@g.us"). */
+  grupoChefiaJid?: string;
+  /** JID do grupo de pais/responsáveis para avisos broadcast. */
+  grupoPaisJid?: string;
+  /** Se false, o agente não conversa com jovens — orienta a falar com os responsáveis. */
+  atenderJovens: boolean;
+  /** Texto livre com informações institucionais: horário de reunião, endereço, como ingressar etc. */
+  infoGrupo?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Config cacheada (evita leitura a cada mensagem)
+// ---------------------------------------------------------------------------
+
+const CONFIG_TTL_MS = 5 * 60 * 1000;
+let configCache: { value: AppConfig; at: number } | null = null;
+
+export async function getConfig(): Promise<AppConfig> {
+  if (configCache && Date.now() - configCache.at < CONFIG_TTL_MS) {
+    return configCache.value;
+  }
+  const snap = await db.collection('config').doc('app').get();
+  if (!snap.exists) {
+    throw new Error('Documento config/app não existe no Firestore. Veja docs/setup.md.');
+  }
+  const value = snap.data() as AppConfig;
+  configCache = { value, at: Date.now() };
+  return value;
+}
+
+/** Invalida o cache de config (útil em testes e após edições no admin). */
+export function clearConfigCache(): void {
+  configCache = null;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers de leitura
+// ---------------------------------------------------------------------------
+
+export async function findResponsavelByTelefone(
+  telefone: string,
+): Promise<(Responsavel & { id: string }) | null> {
+  const snap = await db
+    .collection('responsaveis')
+    .where('telefone', '==', telefone)
+    .limit(1)
+    .get();
+  if (snap.empty) return null;
+  const doc = snap.docs[0];
+  return { id: doc.id, ...(doc.data() as Responsavel) };
+}
+
+export async function findInscritoByTelefone(
+  telefone: string,
+): Promise<(Inscrito & { id: string }) | null> {
+  const snap = await db
+    .collection('inscritos')
+    .where('telefone', '==', telefone)
+    .where('ativo', '==', true)
+    .limit(1)
+    .get();
+  if (snap.empty) return null;
+  const doc = snap.docs[0];
+  return { id: doc.id, ...(doc.data() as Inscrito) };
+}
+
+export async function inscritosDoResponsavel(
+  responsavelId: string,
+): Promise<(Inscrito & { id: string })[]> {
+  const snap = await db
+    .collection('inscritos')
+    .where('responsavelIds', 'array-contains', responsavelId)
+    .get();
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Inscrito) }));
+}
+
+/** Normaliza o remoteJid/participant da Evolution para "somente dígitos". */
+export function jidToTelefone(jid: string): string {
+  return jid.replace(/@.*$/, '').replace(/\D/g, '');
+}
+
+/** Competência atual no formato "AAAA-MM" (timezone Brasil). */
+export function competenciaAtual(): string {
+  const now = new Date(
+    new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }),
+  );
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${now.getFullYear()}-${m}`;
+}
