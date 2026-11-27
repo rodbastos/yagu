@@ -61,11 +61,12 @@ export const lembretesDiarios = onSchedule(
         dias > 0
           ? `Olá, ${resp.nome}! Lembrete: a mensalidade ${mes}/${ano} (R$ ${m.valor
               .toFixed(2)
-              .replace('.', ',')}) vence em ${dias} dia(s). Pix copia e cola:\n${copiaECola}`
+              .replace('.', ',')}) vence em ${dias} dia(s). Pix copia e cola na mensagem abaixo:`
           : `Olá, ${resp.nome}! A mensalidade ${mes}/${ano} (R$ ${m.valor
               .toFixed(2)
-              .replace('.', ',')}) está em atraso. Pix copia e cola:\n${copiaECola}`;
+              .replace('.', ',')}) está em atraso. Pix copia e cola na mensagem abaixo:`;
       await enqueueWhatsapp({ to: resp.telefone, kind: 'text', text: texto });
+      await enqueueWhatsapp({ to: resp.telefone, kind: 'text', text: copiaECola });
     }
 
     // --- 3: lembretes de eventos T-7 e T-1 ---

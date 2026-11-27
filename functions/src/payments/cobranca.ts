@@ -59,8 +59,9 @@ export async function enviarCobrancaPix(input: {
     text:
       `Olá, ${input.nomeResponsavel}! Segue o Pix da mensalidade de ${mes}/${ano} ` +
       `no valor de R$ ${valorFmt}.\n\n` +
-      `Pix copia e cola:\n${input.copiaECola}\n\n` +
       `Após o pagamento, você pode enviar a foto ou PDF do comprovante aqui mesmo ` +
-      `que a baixa é feita automaticamente. Obrigado!`,
+      `que a baixa é feita automaticamente. Obrigado!\n\n` +
+      `Pix copia e cola na mensagem abaixo:`,
   });
+  await enqueueWhatsapp({ to: input.telefone, kind: 'text', text: input.copiaECola });
 }

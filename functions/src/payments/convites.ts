@@ -245,10 +245,11 @@ export async function enviarPixConvite(input: {
     text:
       `Pix do evento "${input.evento.titulo}" para ${input.convite.nomeConvidado} — ` +
       `R$ ${valorFmt}.\n\n` +
-      `Pix copia e cola:\n${input.copiaECola}\n\n` +
       `Após o pagamento, envie a foto ou PDF do comprovante aqui mesmo que a baixa ` +
-      `e a confirmação de presença são feitas automaticamente.`,
+      `e a confirmação de presença são feitas automaticamente.\n\n` +
+      `Pix copia e cola na mensagem abaixo:`,
   });
+  await enqueueWhatsapp({ to: input.telefone, kind: 'text', text: input.copiaECola });
 }
 
 // ---------------------------------------------------------------------------
