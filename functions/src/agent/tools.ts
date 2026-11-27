@@ -59,6 +59,7 @@ function consultarMensalidades(ctx: ToolContext) {
             valor: z.number(),
             status: z.string(),
             vencimento: z.string().optional(),
+            pagoEm: z.string().optional(),
           }),
         ),
       }),
@@ -94,6 +95,7 @@ function consultarMensalidades(ctx: ToolContext) {
             valor: m.valor,
             status: m.status,
             vencimento: m.vencimento?.toDate().toLocaleDateString('pt-BR'),
+            pagoEm: m.pagoEm?.toDate().toLocaleDateString('pt-BR'),
           };
         }),
       };
@@ -300,7 +302,21 @@ function buscarInscritos() {
             ramo: z.string(),
             ativo: z.boolean(),
             telefone: z.string().optional(),
-            responsaveis: z.array(z.string()).optional(),
+            registroUEB: z.string().optional(),
+            validadeRegistro: z.string().optional(),
+            valorMensalidade: z
+              .number()
+              .optional()
+              .describe('Valor específico da mensalidade; ausente = usa o valor padrão do grupo.'),
+            responsaveis: z
+              .array(
+                z.object({
+                  nome: z.string(),
+                  telefone: z.string(),
+                  isChefe: z.boolean(),
+                }),
+              )
+              .optional(),
           }),
         ),
       }),
@@ -322,9 +338,13 @@ function buscarInscritos() {
             ramo: i.ramo,
             ativo: i.ativo,
             telefone: i.telefone,
+            registroUEB: i.registroUEB,
+            validadeRegistro: i.validadeRegistro,
+            valorMensalidade: i.valorMensalidade,
             responsaveis: respDocs
-              .map((d) => (d.data() as Responsavel | undefined)?.nome)
-              .filter((n): n is string => !!n),
+              .map((d) => d.data() as Responsavel | undefined)
+              .filter((r): r is Responsavel => !!r)
+              .map((r) => ({ nome: r.nome, telefone: r.telefone, isChefe: r.isChefe })),
           };
         }),
       );
@@ -353,7 +373,10 @@ function buscarAdultos() {
             telefone: z.string(),
             isChefe: z.boolean(),
             isento: z.boolean().optional(),
-            inscritos: z.array(z.string()).optional(),
+            validadeRegistro: z.string().optional(),
+            inscritos: z
+              .array(z.object({ nome: z.string(), ramo: z.string() }))
+              .optional(),
           }),
         ),
       }),
@@ -381,7 +404,11 @@ function buscarAdultos() {
             telefone: r.telefone,
             isChefe: r.isChefe,
             isento: r.isento,
-            inscritos: filhos.docs.map((d) => (d.data() as Inscrito).nome),
+            validadeRegistro: r.validadeRegistro,
+            inscritos: filhos.docs.map((d) => {
+              const i = d.data() as Inscrito;
+              return { nome: i.nome, ramo: i.ramo };
+            }),
           };
         }),
       );
@@ -560,27 +587,52 @@ function cadastrarInscrito() {
   return ai.defineTool(
     {
       name: 'cadastrarInscrito',
-      description: 'Cadastra um jovem inscrito e (se necessário) o responsável pelo telefone.',
+      description:
+        'Cadastra um jovem inscrito. Vincula o responsável pelo telefone (criando o cadastro se necessário); sem responsável, o jovem vira autopagador via telefoneInscrito.',
       inputSchema: z.object({
         nome: z.string(),
         ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']),
-        telefoneResponsavel: z.string().describe('Telefone WhatsApp do responsável.'),
+        telefoneResponsavel: z
+          .string()
+          .optional()
+          .describe('Telefone WhatsApp do responsável (obrigatório se telefoneInscrito ausente).'),
         nomeResponsavel: z.string().optional(),
+        telefoneInscrito: z
+          .string()
+          .optional()
+          .describe('Telefone WhatsApp do próprio jovem (opcional).'),
+        registroUEB: z.string().optional(),
+        validadeRegistro: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe('Validade do registro UEB ("AAAA-MM-DD").'),
         valorMensalidade: z.number().optional(),
       }),
-      outputSchema: z.object({ inscritoId: z.string(), responsavelId: z.string() }),
+      outputSchema: z.object({
+        inscritoId: z.string().optional(),
+        responsavelId: z.string().optional(),
+        erro: z.string().optional(),
+      }),
     },
     async (input) => {
-      const responsavelId = await findOrCreateResponsavel(
-        input.telefoneResponsavel,
-        input.nomeResponsavel ?? 'Responsável',
-      );
+      const telResp = input.telefoneResponsavel?.replace(/\D/g, '');
+      const telInscrito = input.telefoneInscrito?.replace(/\D/g, '');
+      if (!telResp && !telInscrito) {
+        return { erro: 'Informe telefoneResponsavel ou telefoneInscrito.' };
+      }
+      const responsavelId = telResp
+        ? await findOrCreateResponsavel(telResp, input.nomeResponsavel ?? 'Responsável')
+        : undefined;
       const ref = await db.collection('inscritos').add({
         nome: input.nome,
         ramo: input.ramo,
         ativo: true,
+        telefone: telInscrito || null,
+        registroUEB: input.registroUEB ?? null,
+        validadeRegistro: input.validadeRegistro ?? null,
         valorMensalidade: input.valorMensalidade ?? null,
-        responsavelIds: [responsavelId],
+        responsavelIds: responsavelId ? [responsavelId] : [],
       });
       return { inscritoId: ref.id, responsavelId };
     },

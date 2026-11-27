@@ -57,10 +57,31 @@ function serializeMessages(msgs: MessageData[]): unknown[] {
 /** Contexto extra injetado no system prompt conforme a persona. */
 async function buildExtraContext(pctx: PersonaContext): Promise<string> {
   if (pctx.responsavel) {
-    const filhos = await inscritosDoResponsavel(pctx.responsavel.id);
+    const r = pctx.responsavel;
+    const cadastro = [
+      r.isChefe ? 'chefe' : 'responsável',
+      r.isento ? 'isento de mensalidade' : null,
+      r.validadeRegistro ? `registro UEB até ${r.validadeRegistro}` : null,
+    ].filter(Boolean);
+    const linhas = [`Cadastro: ${r.nome} — ${cadastro.join(', ')}.`];
+
+    const filhos = await inscritosDoResponsavel(r.id);
     const ativos = filhos.filter((f) => f.ativo);
-    const linhas = ativos.map((f) => `- ${f.nome} (${f.ramo})`);
-    const abertas = await mensalidadesEmAberto(pctx.responsavel.id);
+    if (ativos.length) {
+      linhas.push('Inscritos sob responsabilidade:');
+      for (const f of ativos) {
+        const info = [
+          f.ramo,
+          f.registroUEB ? `UEB ${f.registroUEB}` : null,
+          f.validadeRegistro ? `registro até ${f.validadeRegistro}` : null,
+          f.telefone ? `tel ${f.telefone}` : null,
+          f.valorMensalidade != null ? `mensalidade R$ ${f.valorMensalidade.toFixed(2)}` : null,
+        ].filter(Boolean);
+        linhas.push(`- ${f.nome} (${info.join(', ')})`);
+      }
+    }
+
+    const abertas = await mensalidadesEmAberto(r.id);
     if (abertas.length) {
       linhas.push(
         `Mensalidades em aberto: ${abertas
@@ -68,10 +89,16 @@ async function buildExtraContext(pctx: PersonaContext): Promise<string> {
           .join(', ')}`,
       );
     }
-    return linhas.length ? `Inscritos sob responsabilidade:\n${linhas.join('\n')}` : '';
+    return linhas.join('\n');
   }
   if (pctx.inscrito) {
-    return `Jovem identificado: ${pctx.inscrito.nome} (${pctx.inscrito.ramo}).`;
+    const i = pctx.inscrito;
+    const info = [
+      i.ramo,
+      i.registroUEB ? `UEB ${i.registroUEB}` : null,
+      i.validadeRegistro ? `registro até ${i.validadeRegistro}` : null,
+    ].filter(Boolean);
+    return `Jovem identificado: ${i.nome} (${info.join(', ')}).`;
   }
   return '';
 }
