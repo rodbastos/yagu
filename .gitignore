@@ -12,6 +12,7 @@ lib/
 .env
 .env.*
 !.env.example
+!functions/.env.yagu-106
 *.serviceaccount.json
 service-account*.json
 firebase-adminsdk*.json
