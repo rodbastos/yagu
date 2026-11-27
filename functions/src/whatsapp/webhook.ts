@@ -10,6 +10,7 @@ import {
 } from '../firestore';
 import { isGroupCommand, normalizeWebhookPayload, NormalizedMessage } from './normalize';
 import { getBase64FromMediaMessage, sendText } from './evolutionClient';
+import { ai, geminiFlash } from '../agent/genkit';
 import { whatsappReplyFlow } from '../agent/flow';
 import { analisarComprovante, darBaixaPorComprovante } from '../payments/receipt';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
@@ -76,6 +77,33 @@ async function tentarBaixaPorComprovante(
 }
 
 /**
+ * Transcreve um áudio do WhatsApp (ogg/opus) via Gemini.
+ * Retorna '' quando não consegue transcrever — o caller decide a resposta.
+ */
+async function transcreverAudio(base64: string, mimetype: string): Promise<string> {
+  // Evolution pode mandar "audio/ogg; codecs=opus" — o Gemini só quer o tipo.
+  const mime = mimetype.split(';')[0].trim() || 'audio/ogg';
+  try {
+    const resp = await ai.generate({
+      model: geminiFlash,
+      prompt: [
+        {
+          text:
+            'Transcreva exatamente o que foi dito neste áudio, em português. ' +
+            'Responda apenas com a transcrição, sem comentários nem formatação. ' +
+            'Se não houver fala inteligível, responda com uma string vazia.',
+        },
+        { media: { contentType: mime, url: `data:${mime};base64,${base64}` } },
+      ],
+    });
+    return resp.text.trim();
+  } catch (err) {
+    logger.warn('Falha ao transcrever áudio', err);
+    return '';
+  }
+}
+
+/**
  * Endpoint que recebe os eventos da Evolution API.
  * Configure na instância: WEBHOOK_GLOBAL_URL = <url>?secret=<WEBHOOK_SECRET>
  * com eventos MESSAGES_UPSERT habilitados.
@@ -109,7 +137,7 @@ export const evolutionWebhook = onRequest(
 
     try {
       const config = await getConfig();
-      const text = msg.isGroup ? msg.text.replace(/^!\s*/, '') : msg.text;
+      let text = msg.isGroup ? msg.text.replace(/^!\s*/, '') : msg.text;
 
       // Comandos de grupo só da chefia.
       if (msg.isGroup) {
@@ -148,14 +176,31 @@ export const evolutionWebhook = onRequest(
         }
       }
 
+      // Áudio: transcreve e usa a transcrição como texto da mensagem.
+      let mediaNota: string | undefined;
+      if (msg.mediaKind === 'audio') {
+        const media = await getBase64FromMediaMessage(msg.key);
+        const transcricao = media?.base64
+          ? await transcreverAudio(media.base64, media.mimetype ?? 'audio/ogg')
+          : '';
+        if (transcricao) {
+          text = transcricao;
+          mediaNota = 'mensagem do remetente transcrita de um áudio';
+        } else {
+          mediaNota = 'remetente enviou um áudio que não foi possível transcrever';
+        }
+      } else if (msg.hasMedia) {
+        mediaNota = 'remetente enviou uma mídia que não foi identificada como comprovante';
+      }
+
       const { reply } = await whatsappReplyFlow({
         telefone: msg.senderTelefone,
         replyTo: msg.remoteJid,
-        text: text || '(enviou uma mídia sem legenda)',
+        text:
+          text ||
+          (msg.mediaKind === 'audio' ? '(enviou um áudio)' : '(enviou uma mídia sem legenda)'),
         pushName: msg.pushName,
-        mediaNota: msg.hasMedia
-          ? 'remetente enviou uma mídia que não foi identificada como comprovante'
-          : undefined,
+        mediaNota,
       });
 
       await sendText(msg.remoteJid, reply);

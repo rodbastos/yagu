@@ -31,3 +31,4 @@ npm run build        # tsc -b && vite build → dist/
 - `@genkit-ai/google-genai` em ESM tem bug de directory-import em functions (genkit#3477) — por isso emitimos CommonJS.
 - `tsconfig.json` (build) exclui `tests/`; `tsconfig.dev.json` inclui para typecheck/testes.
 - Engines: functions roda em Node **22** (firebase-admin 14 exige ≥22).
+- `mediaKind`: `hasMedia` só cobre `image`/`document` (fluxo de comprovante). `audio` é transcrito via Gemini no webhook (`transcreverAudio`) e a transcrição vira o `text` do `whatsappReplyFlow`; `other` (vídeo/figurinha) é descartado no normalize.

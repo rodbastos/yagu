@@ -15,7 +15,8 @@ export interface NormalizedMessage {
   pushName?: string;
   text: string;
   hasMedia: boolean;
-  mediaKind?: 'image' | 'document' | 'other';
+  /** 'audio' é transcrito no webhook; 'other' (vídeo/figurinha) é ignorado. */
+  mediaKind?: 'image' | 'document' | 'audio' | 'other';
   /** key completo para baixar mídia depois. */
   key: { id: string; remoteJid: string; fromMe: boolean; participant?: string };
 }
@@ -35,10 +36,11 @@ function extractText(message: RawMessage): string {
   ).trim();
 }
 
-function mediaKind(message: RawMessage): 'image' | 'document' | 'other' | undefined {
+function mediaKind(message: RawMessage): 'image' | 'document' | 'audio' | 'other' | undefined {
   if (message?.imageMessage) return 'image';
   if (message?.documentMessage) return 'document';
-  if (message?.audioMessage || message?.videoMessage || message?.stickerMessage) return 'other';
+  if (message?.audioMessage) return 'audio';
+  if (message?.videoMessage || message?.stickerMessage) return 'other';
   return undefined;
 }
 
@@ -63,9 +65,11 @@ export function normalizeWebhookPayload(payload: RawMessage): NormalizedMessage 
 
   const text = extractText(message);
   const kind = mediaKind(message);
+  // hasMedia só cobre imagem/documento: são os únicos que entram no fluxo
+  // de comprovante. Áudio segue para transcrição; 'other' é descartado.
   const hasMedia = kind === 'image' || kind === 'document';
 
-  if (!text && !hasMedia) return null;
+  if (!text && !hasMedia && kind !== 'audio') return null;
   if (!senderTelefone && !isGroup) return null;
 
   return {

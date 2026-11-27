@@ -82,6 +82,20 @@ describe('normalizeWebhookPayload', () => {
     expect(m.text).toBe('comprovante');
   });
 
+  it('aceita áudio sem texto como mediaKind audio (vai para transcrição)', () => {
+    const m = normalizeWebhookPayload(
+      payload({ message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus', ptt: true } } }),
+    )!;
+    expect(m.mediaKind).toBe('audio');
+    expect(m.hasMedia).toBe(false); // áudio não entra no fluxo de comprovante
+    expect(m.text).toBe('');
+  });
+
+  it('continua ignorando vídeo e figurinha', () => {
+    expect(normalizeWebhookPayload(payload({ message: { videoMessage: {} } }))).toBeNull();
+    expect(normalizeWebhookPayload(payload({ message: { stickerMessage: {} } }))).toBeNull();
+  });
+
   it('ignora mensagem vazia sem texto e sem mídia', () => {
     expect(normalizeWebhookPayload(payload({ message: {} }))).toBeNull();
   });
