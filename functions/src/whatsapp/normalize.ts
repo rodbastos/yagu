@@ -85,8 +85,14 @@ export function normalizeWebhookPayload(payload: RawMessage): NormalizedMessage 
   if (!text && !hasMedia && kind !== 'audio') return null;
   if (!senderTelefone && !isGroup) return null;
 
-  // Com webhookBase64=true a Evolution embute a mídia em data.message.base64.
-  const rawBase64: unknown = message.base64;
+  // Com webhookBase64=true a Evolution embute a mídia em data.message.base64
+  // (em algumas versões, dentro do próprio *Message).
+  const rawBase64: unknown =
+    message.base64 ??
+    message?.imageMessage?.base64 ??
+    message?.documentMessage?.base64 ??
+    message?.audioMessage?.base64 ??
+    message?.videoMessage?.base64;
   const mediaBase64 =
     typeof rawBase64 === 'string'
       ? rawBase64.replace(/^data:[^;]+;base64,/, '')
