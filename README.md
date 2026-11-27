@@ -7,8 +7,8 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
 ## O que ele faz
 
 - 💬 **Atende no WhatsApp** (Evolution API) com 4 personas:
-  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos, buscar e cadastrar adultos, jovens e responsáveis. 
-  - **Responsável** — consulta mensalidades, pede o Pix, vê eventos dos filhos
+  - **Chefia** — comandos administrativos: cadastrar eventos, gerenciar convidados/convites (RSVP + cobrança), dar baixa, enviar avisos, cadastrar inscritos, buscar e cadastrar adultos, jovens e responsáveis. 
+  - **Responsável** — consulta mensalidades, pede o Pix, vê eventos dos filhos, confirma/recusa presença em convites e paga a taxa do evento
   - **Jovem** — eventos e informações do grupo, sem dados financeiros (safeguarding)
   - **Curioso** — FAQ do grupo e captura de interesse para a chefia retornar
 - 👥 **Resposta em grupos**: dentro de um grupo do WhatsApp, o Yagu só responde a mensagens que começam com `!` (ex.: `!eventos`) — e apenas quando quem envia é da **chefia**; o restante da conversa é ignorado
@@ -18,7 +18,7 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
 - 📅 **Calendário**: lembretes de eventos (T-7 e T-1) e resumo semanal no grupo da chefia (com confirmados/pagos por evento)
 - 🎟️ **RSVP + pagamento por evento**: a chefia convida inscritos/ramos na página de eventos, o assistente envia o convite e o Pix da taxa pelo WhatsApp; o responsável confirma ou recusa pelo chat e o comprovante dá baixa e confirma a presença automaticamente
 - 🪪 **Validade do registro UEB**: rotina diária avisa responsável/chefe quando o registro está a 30 e 7 dias de vencer, vence hoje ou venceu há 3 dias, com resumo consolidado para a chefia
-- 🖥️ **Painel admin web** (Firebase Hosting): edição inline e modal de inscritos/responsáveis, importação/exportação CSV com **dedup por registroUEB**, exclusão em cascata (inscrito inativo e responsáveis órfãos), controle de mensalidades, eventos, interessados e configurações
+- 🖥️ **Painel admin web** (Firebase Hosting): edição inline e modal de inscritos/responsáveis, importação/exportação CSV com **dedup por registroUEB**, exclusão em cascata (inscrito inativo e responsáveis órfãos), controle de mensalidades, eventos com gestão de convidados (RSVP, pagamento, envio de convites), interessados e configurações
 - 🔍 **Auditoria do agente**: cada turno do `whatsappReplyFlow` grava system prompt, request completa, tool calls e resposta em `sessoes_chat/{telefone}/turnos`
 
 ## Arquitetura
@@ -31,7 +31,8 @@ Evolution API ──► evolutionWebhook (Cloud Function, 2ª gen)
    Docker+Postgres     ├─► personas.ts → system prompt por perfil
    +Redis)             ├─► Genkit + Gemini 3.8 Flash + tools por papel
                       ├─► Firestore (inscritos, responsáveis, mensalidades,
-                      │              eventos, interessados, sessões, config)
+                      │              eventos, convites_evento, interessados,
+                      │              sessões, config)
                       ├─► Cloud Scheduler → crons (cobrança, lembretes,
                       │                        resumo, validade registro)
                       └─► Cloud Tasks → fila de envio ~3s/mensagem
