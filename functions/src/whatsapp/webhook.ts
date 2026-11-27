@@ -32,13 +32,24 @@ async function alreadyProcessed(messageId: string): Promise<boolean> {
 }
 
 /**
+ * Mídia da mensagem: prefere a embutida no webhook (webhookBase64=true),
+ * com fallback para o endpoint da Evolution (depende da store de mensagens).
+ */
+async function obterMidia(
+  msg: NormalizedMessage,
+): Promise<{ base64: string; mimetype?: string } | null> {
+  if (msg.mediaBase64) return { base64: msg.mediaBase64, mimetype: msg.mediaMimetype };
+  return getBase64FromMediaMessage(msg.key);
+}
+
+/**
  * Tenta ler a mídia como comprovante e dar baixa.
  * Retorna uma mensagem de resposta pronta, ou null se não era comprovante.
  */
 async function tentarBaixaPorComprovante(
   msg: NormalizedMessage,
 ): Promise<string | null> {
-  const media = await getBase64FromMediaMessage(msg.key);
+  const media = await obterMidia(msg);
   if (!media?.base64) return null;
 
   const mime = media.mimetype ?? (msg.mediaKind === 'document' ? 'application/pdf' : 'image/jpeg');
@@ -181,7 +192,7 @@ export const evolutionWebhook = onRequest(
       // Áudio: transcreve e usa a transcrição como texto da mensagem.
       let mediaNota: string | undefined;
       if (msg.mediaKind === 'audio') {
-        const media = await getBase64FromMediaMessage(msg.key);
+        const media = await obterMidia(msg);
         if (!media?.base64) {
           logger.warn('Áudio sem base64 — payload da mensagem:', {
             messageId: msg.messageId,

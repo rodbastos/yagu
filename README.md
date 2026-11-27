@@ -7,7 +7,7 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
 ## O que ele faz
 
 - 💬 **Atende no WhatsApp** (Evolution API) com 4 personas:
-  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos, buscar e cadastrar adultos
+  - **Chefia** — comandos administrativos: cadastrar eventos, dar baixa, enviar avisos, cadastrar inscritos, buscar e cadastrar adultos, jovens e responsáveis. 
   - **Responsável** — consulta mensalidades, pede o Pix, vê eventos dos filhos
   - **Jovem** — eventos e informações do grupo, sem dados financeiros (safeguarding)
   - **Curioso** — FAQ do grupo e captura de interesse para a chefia retornar

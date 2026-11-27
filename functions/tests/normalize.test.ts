@@ -91,6 +91,19 @@ describe('normalizeWebhookPayload', () => {
     expect(m.text).toBe('');
   });
 
+  it('carrega base64 embutido no webhook (webhookBase64=true)', () => {
+    const m = normalizeWebhookPayload(
+      payload({
+        message: {
+          audioMessage: { mimetype: 'audio/ogg; codecs=opus' },
+          base64: 'data:audio/ogg;base64,QUJD',
+        },
+      }),
+    )!;
+    expect(m.mediaBase64).toBe('QUJD');
+    expect(m.mediaMimetype).toBe('audio/ogg');
+  });
+
   it('continua ignorando vídeo e figurinha', () => {
     expect(normalizeWebhookPayload(payload({ message: { videoMessage: {} } }))).toBeNull();
     expect(normalizeWebhookPayload(payload({ message: { stickerMessage: {} } }))).toBeNull();

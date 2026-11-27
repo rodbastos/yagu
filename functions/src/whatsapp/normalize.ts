@@ -17,6 +17,10 @@ export interface NormalizedMessage {
   hasMedia: boolean;
   /** 'audio' é transcrito no webhook; 'other' (vídeo/figurinha) é ignorado. */
   mediaKind?: 'image' | 'document' | 'audio' | 'other';
+  /** Base64 embutido no webhook quando a instância tem webhookBase64=true. */
+  mediaBase64?: string;
+  /** Mimetype declarado pela Evolution (sem parâmetros, ex.: 'audio/ogg'). */
+  mediaMimetype?: string;
   /** key completo para baixar mídia depois. */
   key: { id: string; remoteJid: string; fromMe: boolean; participant?: string };
 }
@@ -42,6 +46,15 @@ function mediaKind(message: RawMessage): 'image' | 'document' | 'audio' | 'other
   if (message?.audioMessage) return 'audio';
   if (message?.videoMessage || message?.stickerMessage) return 'other';
   return undefined;
+}
+
+function mediaMimetype(message: RawMessage): string | undefined {
+  const mime: unknown =
+    message?.imageMessage?.mimetype ??
+    message?.documentMessage?.mimetype ??
+    message?.audioMessage?.mimetype ??
+    message?.videoMessage?.mimetype;
+  return typeof mime === 'string' ? mime.split(';')[0].trim() : undefined;
 }
 
 /**
@@ -72,6 +85,13 @@ export function normalizeWebhookPayload(payload: RawMessage): NormalizedMessage 
   if (!text && !hasMedia && kind !== 'audio') return null;
   if (!senderTelefone && !isGroup) return null;
 
+  // Com webhookBase64=true a Evolution embute a mídia em data.message.base64.
+  const rawBase64: unknown = message.base64;
+  const mediaBase64 =
+    typeof rawBase64 === 'string'
+      ? rawBase64.replace(/^data:[^;]+;base64,/, '')
+      : undefined;
+
   return {
     remoteJid,
     senderJid,
@@ -82,6 +102,8 @@ export function normalizeWebhookPayload(payload: RawMessage): NormalizedMessage 
     text,
     hasMedia,
     mediaKind: kind,
+    mediaBase64,
+    mediaMimetype: mediaMimetype(message),
     key: {
       id: key.id,
       remoteJid,
