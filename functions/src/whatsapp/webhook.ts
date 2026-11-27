@@ -11,7 +11,7 @@ import {
 import { isGroupCommand, normalizeWebhookPayload, NormalizedMessage } from './normalize';
 import { getBase64FromMediaMessage, sendText } from './evolutionClient';
 import { ai, geminiFlash } from '../agent/genkit';
-import { whatsappReplyFlow } from '../agent/flow';
+import { appendHistory, whatsappReplyFlow } from '../agent/flow';
 import { analisarComprovante, darBaixaPorComprovante } from '../payments/receipt';
 import { darBaixaConvitePorComprovante } from '../payments/convites';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
@@ -195,6 +195,13 @@ export const evolutionWebhook = onRequest(
         const respostaComprovante = await tentarBaixaPorComprovante(msg);
         if (respostaComprovante) {
           await sendText(msg.remoteJid, respostaComprovante);
+          // Esse caminho não passa pelo whatsappReplyFlow — registra a troca
+          // no histórico para o modelo ter contexto nos próximos turnos.
+          await appendHistory(
+            msg.senderTelefone,
+            msg.text || '(enviou um comprovante)',
+            respostaComprovante,
+          ).catch((e) => logger.warn('Falha ao registrar resposta do comprovante', e));
           res.status(200).send('receipt-processed');
           return;
         }

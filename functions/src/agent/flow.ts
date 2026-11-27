@@ -27,7 +27,7 @@ async function loadHistory(telefone: string): Promise<ChatMessage[]> {
   return snap.docs.reverse().map((d) => d.data() as ChatMessage);
 }
 
-async function appendHistory(telefone: string, userText: string, modelText: string): Promise<void> {
+export async function appendHistory(telefone: string, userText: string, modelText: string): Promise<void> {
   const msgs = db.collection('sessoes_chat').doc(telefone).collection('mensagens');
   const batch = db.batch();
   batch.set(msgs.doc(), { role: 'user', text: userText, timestamp: Timestamp.now() });
