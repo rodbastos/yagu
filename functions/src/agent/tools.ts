@@ -3,6 +3,7 @@ import { Query, DocumentSnapshot } from 'firebase-admin/firestore';
 import { ai } from './genkit';
 import {
   AppConfig,
+  ConviteEvento,
   db,
   Evento,
   findOrCreateResponsavel,
@@ -14,6 +15,16 @@ import {
   Timestamp,
 } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
+import {
+  adicionarConvidados,
+  convitesDoEvento,
+  convitesDoResponsavel,
+  enviarConvitesPendentes,
+  enviarPixConvite,
+  gerarOuAtualizarPixConvite,
+  resolverEvento,
+  titulosEventos,
+} from '../payments/convites';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
 import { mensalidadesEmAberto } from '../payments/receipt';
 
@@ -33,6 +44,41 @@ const COMPETENCIA = z
   .regex(/^\d{4}-\d{2}$/)
   .optional()
   .describe('Competência "AAAA-MM". Omita para a mais recente em aberto.');
+
+const EVENTO_NOME = z
+  .string()
+  .optional()
+  .describe('Nome (ou parte) do evento. Omita para o próximo evento.');
+const NOME_CONVIDADO = z
+  .string()
+  .optional()
+  .describe('Nome ou parte do nome do convidado (inscrito).');
+
+/** Filtra convites por nome do convidado e/ou título do evento (match parcial). */
+async function filtrarConvites(
+  convites: (ConviteEvento & { id: string })[],
+  filtro: { nomeConvidado?: string; evento?: string },
+): Promise<(ConviteEvento & { id: string })[]> {
+  let lista = convites;
+  if (filtro.nomeConvidado) {
+    lista = lista.filter((c) => nomeMatch(c.nomeConvidado, filtro.nomeConvidado!));
+  }
+  if (filtro.evento) {
+    const titulos = await titulosEventos(lista.map((c) => c.eventoId));
+    lista = lista.filter((c) => nomeMatch(titulos.get(c.eventoId)?.titulo ?? '', filtro.evento!));
+  }
+  return lista;
+}
+
+async function opcoesConvites(convites: (ConviteEvento & { id: string })[]) {
+  const titulos = await titulosEventos(convites.map((c) => c.eventoId));
+  return convites.map((c) => ({
+    convidado: c.nomeConvidado,
+    evento: titulos.get(c.eventoId)?.titulo ?? c.eventoId,
+    rsvp: c.rsvp,
+    pagamento: c.pagamento,
+  }));
+}
 
 // ---------------------------------------------------------------------------
 // Tools de leitura
@@ -160,6 +206,7 @@ function listarEventos(ctx: ToolContext) {
             data: z.string(),
             local: z.string().optional(),
             descricao: z.string().optional(),
+            valor: z.number().optional().describe('Taxa por participante; ausente = gratuito.'),
           }),
         ),
       }),
@@ -197,8 +244,9 @@ function listarEventos(ctx: ToolContext) {
         .map((e) => ({
           titulo: e.titulo,
           data: e.dataInicio.toDate().toLocaleDateString('pt-BR'),
-          local: e.local,
-          descricao: e.descricao,
+          local: e.local ?? undefined,
+          descricao: e.descricao ?? undefined,
+          valor: e.valor ?? undefined,
         }));
       return { eventos };
     },
@@ -337,10 +385,10 @@ function buscarInscritos() {
             nome: i.nome,
             ramo: i.ramo,
             ativo: i.ativo,
-            telefone: i.telefone,
-            registroUEB: i.registroUEB,
-            validadeRegistro: i.validadeRegistro,
-            valorMensalidade: i.valorMensalidade,
+            telefone: i.telefone ?? undefined,
+            registroUEB: i.registroUEB ?? undefined,
+            validadeRegistro: i.validadeRegistro ?? undefined,
+            valorMensalidade: i.valorMensalidade ?? undefined,
             responsaveis: respDocs
               .map((d) => d.data() as Responsavel | undefined)
               .filter((r): r is Responsavel => !!r)
@@ -403,8 +451,8 @@ function buscarAdultos() {
             nome: r.nome,
             telefone: r.telefone,
             isChefe: r.isChefe,
-            isento: r.isento,
-            validadeRegistro: r.validadeRegistro,
+            isento: r.isento ?? undefined,
+            validadeRegistro: r.validadeRegistro ?? undefined,
             inscritos: filhos.docs.map((d) => {
               const i = d.data() as Inscrito;
               return { nome: i.nome, ramo: i.ramo };
@@ -473,6 +521,10 @@ function cadastrarEvento() {
         ramos: z.array(z.string()).optional().describe('["Todos"] ou lista: Lobinho, Escoteiro, Senior, Pioneiro.'),
         local: z.string().optional(),
         descricao: z.string().optional().describe('O que levar, observações.'),
+        valor: z
+          .number()
+          .optional()
+          .describe('Taxa por participante em R$; omita para evento gratuito.'),
       }),
       outputSchema: z.object({ eventoId: z.string() }),
     },
@@ -484,6 +536,7 @@ function cadastrarEvento() {
         ramos: input.ramos?.length ? input.ramos : ['Todos'],
         local: input.local ?? null,
         descricao: input.descricao ?? null,
+        valor: input.valor ?? null,
       });
       return { eventoId: ref.id };
     },
@@ -662,7 +715,12 @@ function listarInteressados() {
       return {
         interessados: snap.docs.map((d) => {
           const i = d.data();
-          return { nome: i.nome, telefone: i.telefone, mensagem: i.mensagem, status: i.status };
+          return {
+            nome: i.nome ?? undefined,
+            telefone: i.telefone,
+            mensagem: i.mensagem ?? undefined,
+            status: i.status,
+          };
         }),
       };
     },
@@ -707,6 +765,429 @@ function resumoInadimplencia() {
 }
 
 // ---------------------------------------------------------------------------
+// Convites de evento (RSVP + pagamento)
+// ---------------------------------------------------------------------------
+
+function consultarConvites(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'consultarConvites',
+      description:
+        'Lista os convites de evento dos seus inscritos: evento, convidado, confirmação (RSVP) e status do pagamento.',
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        convites: z.array(
+          z.object({
+            convidado: z.string(),
+            evento: z.string(),
+            data: z.string(),
+            rsvp: z.string(),
+            pagamento: z.string(),
+            valor: z.number().optional(),
+          }),
+        ),
+      }),
+    },
+    async () => {
+      if (!ctx.responsavel) return { convites: [] };
+      const convites = await convitesDoResponsavel(ctx.responsavel.id);
+      const titulos = await titulosEventos(convites.map((c) => c.eventoId));
+      return {
+        convites: convites
+          .sort(
+            (a, b) =>
+              (titulos.get(a.eventoId)?.dataInicio.toMillis() ?? 0) -
+              (titulos.get(b.eventoId)?.dataInicio.toMillis() ?? 0),
+          )
+          .slice(0, 15)
+          .map((c) => {
+            const ev = titulos.get(c.eventoId);
+            return {
+              convidado: c.nomeConvidado,
+              evento: ev?.titulo ?? c.eventoId,
+              data: ev?.dataInicio.toDate().toLocaleDateString('pt-BR') ?? '',
+              rsvp: c.rsvp,
+              pagamento: c.pagamento,
+              valor: c.valor ?? undefined,
+            };
+          }),
+      };
+    },
+  );
+}
+
+function responderConviteEvento(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'responderConviteEvento',
+      description:
+        'Registra a resposta do responsável a um convite de evento: confirmar ou recusar presença. Ao confirmar evento pago, envia o Pix automaticamente.',
+      inputSchema: z.object({
+        resposta: z.enum(['confirmar', 'recusar']),
+        nomeConvidado: NOME_CONVIDADO,
+        evento: EVENTO_NOME,
+      }),
+      outputSchema: z.object({
+        ok: z.boolean(),
+        motivo: z.string().optional(),
+        opcoes: z.array(z.object({ convidado: z.string(), evento: z.string() })).optional(),
+        convidado: z.string().optional(),
+        evento: z.string().optional(),
+        rsvp: z.string().optional(),
+        pixEnviado: z.boolean().optional(),
+        valor: z.number().optional(),
+      }),
+    },
+    async ({ resposta, nomeConvidado, evento }) => {
+      if (!ctx.responsavel) {
+        return { ok: false, motivo: 'Responsável não identificado.' };
+      }
+      const meus = await convitesDoResponsavel(ctx.responsavel.id);
+      const elegiveis = meus.filter((c) =>
+        resposta === 'confirmar' ? c.rsvp === 'PENDENTE' : c.rsvp !== 'RECUSADO',
+      );
+      const filtrados = await filtrarConvites(elegiveis, { nomeConvidado, evento });
+      if (!filtrados.length) {
+        return { ok: false, motivo: 'Nenhum convite pendente encontrado para essa resposta.' };
+      }
+      if (filtrados.length > 1) {
+        return {
+          ok: false,
+          motivo: 'Mais de um convite corresponde — especifique o convidado ou o evento.',
+          opcoes: (await opcoesConvites(filtrados)).map(({ convidado, evento }) => ({
+            convidado,
+            evento,
+          })),
+        };
+      }
+
+      const c = filtrados[0];
+      const evSnap = await db.collection('eventos').doc(c.eventoId).get();
+      const ev = evSnap.exists ? (evSnap.data() as Evento) : undefined;
+
+      if (resposta === 'recusar') {
+        await db
+          .collection('convites_evento')
+          .doc(c.id)
+          .update({ rsvp: 'RECUSADO', respondidoEm: Timestamp.now() });
+        let motivo: string | undefined;
+        if (c.pagamento === 'PAGO') {
+          motivo = 'Pagamento já registrado — a chefia foi avisada para verificar o estorno.';
+          if (ctx.config.grupoChefiaJid) {
+            await enqueueWhatsapp({
+              to: ctx.config.grupoChefiaJid,
+              kind: 'text',
+              text:
+                `↩️ ${ctx.responsavel.nome} recusou o convite de ${c.nomeConvidado} para ` +
+                `"${ev?.titulo ?? c.eventoId}" com pagamento já registrado ` +
+                `(R$ ${(c.valor ?? 0).toFixed(2).replace('.', ',')}). Verificar estorno.`,
+            });
+          }
+        }
+        return { ok: true, rsvp: 'RECUSADO', convidado: c.nomeConvidado, evento: ev?.titulo, motivo };
+      }
+
+      await db
+        .collection('convites_evento')
+        .doc(c.id)
+        .update({ rsvp: 'CONFIRMADO', respondidoEm: Timestamp.now() });
+      let pixEnviado = false;
+      if (c.pagamento === 'PENDENTE' && c.valor && ev) {
+        const { copiaECola, qrPngBase64 } = await gerarOuAtualizarPixConvite(c, ev, ctx.config);
+        await enviarPixConvite({
+          telefone: ctx.telefone,
+          convite: c,
+          evento: ev,
+          copiaECola,
+          qrPngBase64,
+        });
+        pixEnviado = true;
+      }
+      return {
+        ok: true,
+        rsvp: 'CONFIRMADO',
+        convidado: c.nomeConvidado,
+        evento: ev?.titulo,
+        pixEnviado,
+        valor: c.valor ?? undefined,
+      };
+    },
+  );
+}
+
+function gerarPixEvento(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'gerarPixEvento',
+      description:
+        'Envia o QR Code Pix + copia-e-cola da taxa de um evento para o solicitante. Pedir o Pix já confirma a presença.',
+      inputSchema: z.object({ nomeConvidado: NOME_CONVIDADO, evento: EVENTO_NOME }),
+      outputSchema: z.object({
+        enviado: z.boolean(),
+        motivo: z.string().optional(),
+        opcoes: z.array(z.object({ convidado: z.string(), evento: z.string() })).optional(),
+        convidado: z.string().optional(),
+        evento: z.string().optional(),
+        valor: z.number().optional(),
+      }),
+    },
+    async ({ nomeConvidado, evento }) => {
+      if (!ctx.responsavel) {
+        return { enviado: false, motivo: 'Responsável não identificado.' };
+      }
+      const meus = await convitesDoResponsavel(ctx.responsavel.id);
+      const filtrados = await filtrarConvites(
+        meus.filter((c) => c.pagamento === 'PENDENTE'),
+        { nomeConvidado, evento },
+      );
+      if (!filtrados.length) {
+        return { enviado: false, motivo: 'Nenhuma taxa de evento pendente encontrada.' };
+      }
+      if (filtrados.length > 1) {
+        return {
+          enviado: false,
+          motivo: 'Mais de uma cobrança corresponde — especifique o convidado ou o evento.',
+          opcoes: (await opcoesConvites(filtrados)).map(({ convidado, evento }) => ({
+            convidado,
+            evento,
+          })),
+        };
+      }
+      const c = filtrados[0];
+      const evSnap = await db.collection('eventos').doc(c.eventoId).get();
+      if (!evSnap.exists) return { enviado: false, motivo: 'Evento do convite não encontrado.' };
+      const ev = evSnap.data() as Evento;
+
+      const { copiaECola, qrPngBase64 } = await gerarOuAtualizarPixConvite(c, ev, ctx.config);
+      await enviarPixConvite({
+        telefone: ctx.telefone,
+        convite: c,
+        evento: ev,
+        copiaECola,
+        qrPngBase64,
+      });
+      if (c.rsvp === 'PENDENTE') {
+        await db
+          .collection('convites_evento')
+          .doc(c.id)
+          .update({ rsvp: 'CONFIRMADO', respondidoEm: Timestamp.now() });
+      }
+      return { enviado: true, convidado: c.nomeConvidado, evento: ev.titulo, valor: c.valor ?? undefined };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Convites de evento — somente chefia
+// ---------------------------------------------------------------------------
+
+function consultarConvidadosEvento() {
+  return ai.defineTool(
+    {
+      name: 'consultarConvidadosEvento',
+      description:
+        'Lista os convidados de um evento com status de confirmação (RSVP) e pagamento, mais o resumo (confirmados, pendentes, recusados, valor recebido/em aberto).',
+      inputSchema: z.object({ evento: EVENTO_NOME }),
+      outputSchema: z.object({
+        erro: z.string().optional(),
+        evento: z.string().optional(),
+        resumo: z
+          .object({
+            total: z.number(),
+            confirmados: z.number(),
+            recusados: z.number(),
+            pendentes: z.number(),
+            pagos: z.number(),
+            valorRecebido: z.number(),
+            valorEmAberto: z.number(),
+          })
+          .optional(),
+        convidados: z
+          .array(
+            z.object({
+              convidado: z.string(),
+              rsvp: z.string(),
+              pagamento: z.string(),
+              valor: z.number().optional(),
+              enviado: z.boolean(),
+            }),
+          )
+          .optional(),
+      }),
+    },
+    async ({ evento }) => {
+      const ev = await resolverEvento(evento);
+      if (!ev) return { erro: 'Evento não encontrado.' };
+      const convites = (await convitesDoEvento(ev.id)).sort((a, b) =>
+        a.nomeConvidado.localeCompare(b.nomeConvidado),
+      );
+      let pagos = 0;
+      let valorRecebido = 0;
+      let valorEmAberto = 0;
+      for (const c of convites) {
+        if (c.pagamento === 'PAGO') {
+          pagos++;
+          valorRecebido += c.valor ?? 0;
+        } else if (c.pagamento === 'PENDENTE') {
+          valorEmAberto += c.valor ?? 0;
+        }
+      }
+      return {
+        evento: ev.titulo,
+        resumo: {
+          total: convites.length,
+          confirmados: convites.filter((c) => c.rsvp === 'CONFIRMADO').length,
+          recusados: convites.filter((c) => c.rsvp === 'RECUSADO').length,
+          pendentes: convites.filter((c) => c.rsvp === 'PENDENTE').length,
+          pagos,
+          valorRecebido,
+          valorEmAberto,
+        },
+        convidados: convites.map((c) => ({
+          convidado: c.nomeConvidado,
+          rsvp: c.rsvp,
+          pagamento: c.pagamento,
+          valor: c.valor ?? undefined,
+          enviado: !!c.enviadoEm,
+        })),
+      };
+    },
+  );
+}
+
+function convidarParticipantesEvento() {
+  return ai.defineTool(
+    {
+      name: 'convidarParticipantesEvento',
+      description:
+        'Adiciona inscritos como convidados de um evento (RSVP + pagamento via WhatsApp). Por padrão convida todos os ativos dos ramos do evento; pode filtrar por ramo ou por nomes.',
+      inputSchema: z.object({
+        evento: EVENTO_NOME,
+        ramo: z
+          .enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro'])
+          .optional()
+          .describe('Restringe os convites a um ramo.'),
+        nomes: z
+          .array(z.string())
+          .optional()
+          .describe('Nomes específicos de inscritos para convidar (match parcial).'),
+      }),
+      outputSchema: z.object({
+        erro: z.string().optional(),
+        evento: z.string().optional(),
+        criados: z.number().optional(),
+        existentes: z.number().optional(),
+        semPagador: z.array(z.string()).optional(),
+      }),
+    },
+    async ({ evento, ramo, nomes }) => {
+      const ev = await resolverEvento(evento);
+      if (!ev) return { erro: 'Evento não encontrado.' };
+
+      const snap = await db.collection('inscritos').where('ativo', '==', true).get();
+      const todos = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Inscrito) }));
+      let alvo: typeof todos;
+      if (nomes?.length) {
+        alvo = todos.filter((i) => nomes.some((n) => nomeMatch(i.nome, n)));
+      } else {
+        const ramosAlvo = ramo ? [ramo] : ev.ramos.includes('Todos') ? null : ev.ramos;
+        alvo = todos.filter((i) => !ramosAlvo || ramosAlvo.includes(i.ramo));
+      }
+      if (!alvo.length) return { erro: 'Nenhum inscrito ativo encontrado para convidar.' };
+
+      const r = await adicionarConvidados(ev.id, alvo.map((i) => i.id));
+      return {
+        evento: ev.titulo,
+        criados: r.criados,
+        existentes: r.existentes,
+        semPagador: r.semPagador,
+      };
+    },
+  );
+}
+
+function enviarConvitesEventoTool(ctx: ToolContext) {
+  return ai.defineTool(
+    {
+      name: 'enviarConvitesEvento',
+      description:
+        'Envia por WhatsApp os convites ainda não enviados de um evento (texto + Pix quando o evento tem valor).',
+      inputSchema: z.object({ evento: EVENTO_NOME }),
+      outputSchema: z.object({
+        erro: z.string().optional(),
+        evento: z.string().optional(),
+        enviados: z.number().optional(),
+      }),
+    },
+    async ({ evento }) => {
+      const ev = await resolverEvento(evento);
+      if (!ev) return { erro: 'Evento não encontrado.' };
+      const { enviados } = await enviarConvitesPendentes(ev.id, ctx.config);
+      return { evento: ev.titulo, enviados };
+    },
+  );
+}
+
+function darBaixaPagamentoEvento() {
+  return ai.defineTool(
+    {
+      name: 'darBaixaPagamentoEvento',
+      description:
+        'Marca a taxa de evento de um convidado como PAGO (baixa manual pela chefia). Também confirma a presença.',
+      inputSchema: z.object({
+        telefoneResponsavel: z.string().describe('Telefone do responsável.'),
+        nomeConvidado: NOME_CONVIDADO,
+        evento: EVENTO_NOME,
+      }),
+      outputSchema: z.object({
+        baixada: z.boolean(),
+        motivo: z.string().optional(),
+        opcoes: z.array(z.object({ convidado: z.string(), evento: z.string() })).optional(),
+        convidado: z.string().optional(),
+        evento: z.string().optional(),
+        valor: z.number().optional(),
+      }),
+    },
+    async ({ telefoneResponsavel, nomeConvidado, evento }) => {
+      const tel = telefoneResponsavel.replace(/\D/g, '');
+      const resp = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
+      if (resp.empty) return { baixada: false, motivo: 'Responsável não encontrado.' };
+      const filtrados = await filtrarConvites(
+        (await convitesDoResponsavel(resp.docs[0].id)).filter((c) => c.pagamento === 'PENDENTE'),
+        { nomeConvidado, evento },
+      );
+      if (!filtrados.length) {
+        return { baixada: false, motivo: 'Nenhuma taxa de evento pendente para esse responsável.' };
+      }
+      if (filtrados.length > 1) {
+        return {
+          baixada: false,
+          motivo: 'Mais de uma cobrança corresponde — especifique.',
+          opcoes: (await opcoesConvites(filtrados)).map(({ convidado, evento }) => ({
+            convidado,
+            evento,
+          })),
+        };
+      }
+      const c = filtrados[0];
+      await db.collection('convites_evento').doc(c.id).update({
+        pagamento: 'PAGO',
+        pagoEm: Timestamp.now(),
+        rsvp: 'CONFIRMADO',
+        respondidoEm: Timestamp.now(),
+      });
+      const evSnap = await db.collection('eventos').doc(c.eventoId).get();
+      return {
+        baixada: true,
+        convidado: c.nomeConvidado,
+        evento: evSnap.exists ? (evSnap.data() as Evento).titulo : c.eventoId,
+        valor: c.valor ?? undefined,
+      };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Montagem por persona
 // ---------------------------------------------------------------------------
 
@@ -723,6 +1204,9 @@ export function buildTools(ctx: ToolContext) {
         gerarPixMensalidade(ctx),
         listarEventos(ctx),
         infoGrupo(ctx),
+        consultarConvites(ctx),
+        responderConviteEvento(ctx),
+        gerarPixEvento(ctx),
         buscarInscritos(),
         buscarAdultos(),
         cadastrarAdulto(),
@@ -732,6 +1216,10 @@ export function buildTools(ctx: ToolContext) {
         cadastrarInscrito(),
         listarInteressados(),
         resumoInadimplencia(),
+        consultarConvidadosEvento(),
+        convidarParticipantesEvento(),
+        enviarConvitesEventoTool(ctx),
+        darBaixaPagamentoEvento(),
         escalarParaChefia(ctx),
       ];
     case 'responsavel':
@@ -740,6 +1228,9 @@ export function buildTools(ctx: ToolContext) {
         gerarPixMensalidade(ctx),
         listarEventos(ctx),
         infoGrupo(ctx),
+        consultarConvites(ctx),
+        responderConviteEvento(ctx),
+        gerarPixEvento(ctx),
         escalarParaChefia(ctx),
       ];
     case 'jovem':

@@ -12,6 +12,7 @@ import {
   TurnoLog,
 } from '../firestore';
 import { mensalidadesEmAberto } from '../payments/receipt';
+import { convitesDoResponsavel, titulosEventos } from '../payments/convites';
 
 const MAX_HISTORY = 10;
 
@@ -88,6 +89,20 @@ async function buildExtraContext(pctx: PersonaContext): Promise<string> {
           .map((m) => `${m.competencia} R$ ${m.valor.toFixed(2)} (${m.status})`)
           .join(', ')}`,
       );
+    }
+
+    const convites = (await convitesDoResponsavel(r.id)).filter(
+      (c) => c.rsvp === 'PENDENTE' || c.pagamento === 'PENDENTE',
+    );
+    if (convites.length) {
+      const titulos = await titulosEventos(convites.map((c) => c.eventoId));
+      linhas.push('Convites de evento aguardando resposta/pagamento:');
+      for (const c of convites) {
+        const ev = titulos.get(c.eventoId);
+        const data = ev?.dataInicio.toDate().toLocaleDateString('pt-BR') ?? '';
+        const valor = c.pagamento === 'PENDENTE' ? ` — R$ ${(c.valor ?? 0).toFixed(2)}` : '';
+        linhas.push(`- ${c.nomeConvidado}: ${ev?.titulo ?? 'evento'} ${data} (rsvp ${c.rsvp}${valor})`);
+      }
     }
     return linhas.join('\n');
   }

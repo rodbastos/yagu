@@ -43,6 +43,25 @@ export interface Evento {
   ramos: string[];
   descricao?: string | null;
   local?: string | null;
+  /** Taxa por participante em R$; ausente = evento gratuito. */
+  valor?: number | null;
+}
+
+export type StatusRsvp = 'PENDENTE' | 'CONFIRMADO' | 'RECUSADO';
+export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO';
+
+export interface ConviteEvento {
+  eventoId: string;
+  inscritoId: string;
+  nomeConvidado: string;
+  responsavelId: string;
+  telefone: string;
+  rsvp: StatusRsvp;
+  pagamento: StatusPagamentoConvite;
+  valor?: number | null;
+  enviadoEm?: Timestamp;
+  respondidoEm?: Timestamp;
+  pagoEm?: Timestamp;
 }
 
 export interface Interessado {

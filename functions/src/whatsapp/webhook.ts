@@ -13,6 +13,7 @@ import { getBase64FromMediaMessage, sendText } from './evolutionClient';
 import { ai, geminiFlash } from '../agent/genkit';
 import { whatsappReplyFlow } from '../agent/flow';
 import { analisarComprovante, darBaixaPorComprovante } from '../payments/receipt';
+import { darBaixaConvitePorComprovante } from '../payments/convites';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
 
 const DEDUP_TTL_MS = 24 * 60 * 60 * 1000;
@@ -66,6 +67,16 @@ async function tentarBaixaPorComprovante(
     return (
       `Comprovante identificado! ✅ Baixa feita na mensalidade ${baixada.competencia} ` +
       `(R$ ${baixada.valor.toFixed(2)}). Obrigado!`
+    );
+  }
+
+  // Sem mensalidade correspondente: tenta a taxa de um convite de evento.
+  const convite = await darBaixaConvitePorComprovante(responsavel.id, extraido);
+  if (convite) {
+    return (
+      `Comprovante identificado! ✅ Pagamento de R$ ${(convite.convite.valor ?? 0).toFixed(2)} ` +
+      `do evento "${convite.evento?.titulo ?? ''}" confirmado para ${convite.convite.nomeConvidado} — ` +
+      `presença garantida! Obrigado!`
     );
   }
   // Parece comprovante, mas não casou com nenhuma mensalidade → alerta a chefia.
@@ -226,6 +237,14 @@ export const evolutionWebhook = onRequest(
       res.status(200).send('ok');
     } catch (err) {
       logger.error('Erro processando webhook', err);
+      // Avisa o remetente — falha no envio não pode derrubar o 200.
+      if (!res.headersSent) {
+        await sendText(
+          msg.remoteJid,
+          'Desculpe, tive um problema para processar sua mensagem. ' +
+            'Tente novamente em instantes — se persistir, avise a chefia.',
+        ).catch((sendErr) => logger.warn('Falha ao enviar mensagem de erro', sendErr));
+      }
       // 200 para não gerar reentregas em loop da Evolution.
       res.status(200).send('error');
     }

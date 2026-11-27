@@ -1,7 +1,7 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
 import { REGION, SECRETS, TIMEZONE } from '../config';
-import { competenciaAtual, db, getConfig, Evento, Mensalidade, Timestamp } from '../firestore';
+import { competenciaAtual, ConviteEvento, db, getConfig, Evento, Mensalidade, Timestamp } from '../firestore';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
 
 /**
@@ -31,10 +31,20 @@ export const resumoSemanalChefia = onSchedule(
       .where('dataInicio', '<=', Timestamp.fromDate(limite))
       .orderBy('dataInicio', 'asc')
       .get();
-    const linhasEventos = eventosSnap.docs.map((d) => {
-      const e = d.data() as Evento;
-      return `• ${e.dataInicio.toDate().toLocaleDateString('pt-BR')} — ${e.titulo}`;
-    });
+    const linhasEventos = await Promise.all(
+      eventosSnap.docs.map(async (d) => {
+        const e = d.data() as Evento;
+        const cv = await db.collection('convites_evento').where('eventoId', '==', d.id).get();
+        let extra = '';
+        if (cv.size) {
+          const convites = cv.docs.map((c) => c.data() as ConviteEvento);
+          const conf = convites.filter((c) => c.rsvp === 'CONFIRMADO').length;
+          const pagos = convites.filter((c) => c.pagamento === 'PAGO').length;
+          extra = ` — ${conf}/${cv.size} confirmados${pagos ? `, ${pagos} pagos` : ''}`;
+        }
+        return `• ${e.dataInicio.toDate().toLocaleDateString('pt-BR')} — ${e.titulo}${extra}`;
+      }),
+    );
 
     // Mensalidades da competência atual.
     const competencia = competenciaAtual();

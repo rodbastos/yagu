@@ -15,7 +15,8 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
 - 🎙️ **Transcrição de áudio**: áudios recebidos são transcritos pelo Gemini no webhook e a transcrição vira o texto da mensagem respondida pelo agente
 - 💰 **Cobrança mensal automática**: QR Code Pix gerado localmente (BR Code, sem gateway) + copia-e-cola, enviados no dia configurado com rate limiting (~3s/mensagem via Cloud Tasks). Responsáveis marcados como **isentos (bolsistas)** nunca são cobrados; inscrito sem responsável vinculado passa a **pagar a própria mensalidade** (autopagamento)
 - 📸 **Baixa automática por comprovante**: o pai manda foto/PDF do comprovante Pix, o Gemini extrai valor/recebedor/E2E e dá baixa no Firestore
-- 📅 **Calendário**: lembretes de eventos (T-7 e T-1) e resumo semanal no grupo da chefia
+- 📅 **Calendário**: lembretes de eventos (T-7 e T-1) e resumo semanal no grupo da chefia (com confirmados/pagos por evento)
+- 🎟️ **RSVP + pagamento por evento**: a chefia convida inscritos/ramos na página de eventos, o assistente envia o convite e o Pix da taxa pelo WhatsApp; o responsável confirma ou recusa pelo chat e o comprovante dá baixa e confirma a presença automaticamente
 - 🪪 **Validade do registro UEB**: rotina diária avisa responsável/chefe quando o registro está a 30 e 7 dias de vencer, vence hoje ou venceu há 3 dias, com resumo consolidado para a chefia
 - 🖥️ **Painel admin web** (Firebase Hosting): edição inline e modal de inscritos/responsáveis, importação/exportação CSV com **dedup por registroUEB**, exclusão em cascata (inscrito inativo e responsáveis órfãos), controle de mensalidades, eventos, interessados e configurações
 - 🔍 **Auditoria do agente**: cada turno do `whatsappReplyFlow` grava system prompt, request completa, tool calls e resposta em `sessoes_chat/{telefone}/turnos`

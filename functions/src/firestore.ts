@@ -64,6 +64,39 @@ export interface Evento {
   ramos: string[];
   descricao?: string;
   local?: string;
+  /** Taxa por participante em R$; ausente = evento gratuito (convite sem cobrança). */
+  valor?: number;
+}
+
+export type StatusRsvp = 'PENDENTE' | 'CONFIRMADO' | 'RECUSADO';
+export type StatusPagamentoConvite = 'NAO_EXIGIDO' | 'PENDENTE' | 'PAGO';
+
+/**
+ * Convite de evento — `convites_evento/{eventoId}_{inscritoId}`.
+ * O responsável (pagador) confirma a presença pelo WhatsApp; quando o evento
+ * tem valor, o pagamento do Pix confirma automaticamente (rsvp → CONFIRMADO).
+ */
+export interface ConviteEvento {
+  eventoId: string;
+  inscritoId: string;
+  /** Denormalizado para exibição sem join. */
+  nomeConvidado: string;
+  /** Responsável que confirma e paga (pode ser o jovem autopagador). */
+  responsavelId: string;
+  /** Telefone WhatsApp para onde o convite foi/será enviado (snapshot). */
+  telefone: string;
+  rsvp: StatusRsvp;
+  /** NAO_EXIGIDO quando o evento é gratuito. */
+  pagamento: StatusPagamentoConvite;
+  /** Snapshot do valor do evento no momento do convite. */
+  valor?: number;
+  pixTxid?: string;
+  pixCopiaECola?: string;
+  enviadoEm?: Timestamp;
+  respondidoEm?: Timestamp;
+  pagoEm?: Timestamp;
+  comprovanteE2E?: string;
+  criadoEm: Timestamp;
 }
 
 export interface Interessado {

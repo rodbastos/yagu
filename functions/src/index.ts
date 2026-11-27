@@ -16,4 +16,11 @@ export { avisoValidadeRegistro } from './cron/validadeRegistro';
 export { resumoSemanalChefia } from './cron/resumoChefia';
 
 // Callables do painel admin
-export { importInscritos, baixarMensalidade, reenviarPix, dashboardStats } from './admin/callables';
+export {
+  importInscritos,
+  baixarMensalidade,
+  reenviarPix,
+  convidarInscritosEvento,
+  enviarConvitesEvento,
+  dashboardStats,
+} from './admin/callables';

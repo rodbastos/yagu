@@ -16,6 +16,19 @@ export function buildTxid(competencia: string, mensalidadeId: string): string {
   return `YAGU${aamm}${hash}`;
 }
 
+/**
+ * Txid da cobrança de evento: "YAGUEVT" + 10 chars de hash do convite.
+ * Total: 17 caracteres — dentro do limite de 25 do Pix.
+ */
+export function buildTxidEvento(conviteId: string): string {
+  const hash = createHash('sha1')
+    .update(conviteId)
+    .digest('hex')
+    .slice(0, 10)
+    .toUpperCase();
+  return `YAGUEVT${hash}`;
+}
+
 export interface PixChargeInput {
   chavePix: string;
   nomeRecebedor: string;

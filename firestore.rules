@@ -19,6 +19,9 @@ service cloud.firestore {
     match /eventos/{doc} {
       allow read, write: if isAdmin();
     }
+    match /convites_evento/{doc} {
+      allow read, write: if isAdmin();
+    }
     match /interessados/{doc} {
       allow read, write: if isAdmin();
     }

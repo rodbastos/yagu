@@ -4,6 +4,7 @@ import { REGION, SECRETS } from '../config';
 import { db, findOrCreateResponsavel, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
+import { adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
 import { parseDataRegistro } from '../cron/validadeRegistro';
 
 function assertAdmin(req: CallableRequest): void {
@@ -162,6 +163,46 @@ export const reenviarPix = onCall(
       competencia: m.competencia,
     });
     return { ok: true };
+  },
+);
+
+/**
+ * Adiciona inscritos como convidados de um evento (RSVP + pagamento).
+ * Idempotente: convite já existente ({eventoId}_{inscritoId}) é ignorado.
+ */
+export const convidarInscritosEvento = onCall(
+  { region: REGION },
+  async (req) => {
+    assertAdmin(req);
+    const { eventoId, inscritoIds } = req.data ?? {};
+    if (!eventoId || !Array.isArray(inscritoIds) || !inscritoIds.length || inscritoIds.length > 300) {
+      throw new HttpsError('invalid-argument', 'eventoId e inscritoIds (1-300) são obrigatórios.');
+    }
+    const evSnap = await db.collection('eventos').doc(eventoId).get();
+    if (!evSnap.exists) throw new HttpsError('not-found', 'Evento não encontrado.');
+    try {
+      return await adicionarConvidados(eventoId, inscritoIds.map(String));
+    } catch (err) {
+      throw new HttpsError('internal', String(err));
+    }
+  },
+);
+
+/**
+ * Envia convites de um evento por WhatsApp (texto + Pix quando há valor).
+ * Sem `conviteId`: envia todos os pendentes ainda não enviados.
+ * Com `conviteId`: reenvia um convite específico.
+ */
+export const enviarConvitesEvento = onCall(
+  { region: REGION, secrets: SECRETS },
+  async (req) => {
+    assertAdmin(req);
+    const { eventoId, conviteId } = req.data ?? {};
+    if (!eventoId) throw new HttpsError('invalid-argument', 'eventoId obrigatório.');
+    const evSnap = await db.collection('eventos').doc(eventoId).get();
+    if (!evSnap.exists) throw new HttpsError('not-found', 'Evento não encontrado.');
+    const config = await getConfig();
+    return enviarConvitesPendentes(eventoId, config, conviteId);
   },
 );
 
