@@ -282,7 +282,7 @@ function ConvidadosModal({
   const ordenados = [...convites].sort((a, b) => a.nomeConvidado.localeCompare(b.nomeConvidado));
 
   return (
-    <Modal titulo={`Convidados — ${evento.titulo}`} onClose={onFechar}>
+    <Modal titulo={`Convidados — ${evento.titulo}`} onClose={onFechar} wide>
       <p className="mb-3 text-sm text-slate-600">
         {convites.length} convidado(s) · {confirmados} confirmado(s) · {pagos} pago(s)
         {emAberto > 0 ? ` · R$ ${emAberto.toFixed(2)} em aberto` : ''}
