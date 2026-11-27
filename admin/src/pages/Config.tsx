@@ -33,7 +33,12 @@ export function Config() {
     setMsg('Configurações salvas.');
   }
 
-  const campo = (label: string, key: keyof AppConfig, props: Record<string, unknown> = {}) => (
+  const campo = (
+    label: string,
+    key: keyof AppConfig,
+    props: Record<string, unknown> = {},
+    hint?: string,
+  ) => (
     <label className="block text-sm text-slate-600">
       {label}
       <input
@@ -47,6 +52,7 @@ export function Config() {
         }
         {...props}
       />
+      {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
     </label>
   );
 
@@ -55,7 +61,12 @@ export function Config() {
       <PageTitle>Configurações do grupo</PageTitle>
       <div className="max-w-2xl space-y-3 rounded-lg bg-white p-5 shadow-sm">
         {campo('Nome do grupo', 'nomeGrupo')}
-        {campo('Chave Pix (conta do grupo)', 'chavePix')}
+        {campo(
+          'Chave Pix (conta do grupo)',
+          'chavePix',
+          {},
+          'CPF/CNPJ somente números (ex.: 03298699000106), telefone com DDI (ex.: +5512998887777), e-mail ou chave aleatória — sem pontos, barra ou traço.',
+        )}
         {campo('Nome do recebedor (como aparece no Pix)', 'nomeRecebedor')}
         {campo('Cidade do recebedor', 'cidadeRecebedor')}
         <div className="grid grid-cols-3 gap-3">
