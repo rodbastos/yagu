@@ -26,11 +26,6 @@
       ]
     },
     {
-      "collectionGroup": "eventos",
-      "queryScope": "COLLECTION",
-      "fields": [{ "fieldPath": "dataInicio", "order": "ASCENDING" }]
-    },
-    {
       "collectionGroup": "interessados",
       "queryScope": "COLLECTION",
       "fields": [
