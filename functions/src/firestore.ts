@@ -80,6 +80,22 @@ export interface ChatMessage {
   timestamp: Timestamp;
 }
 
+/**
+ * Log de auditoria por turno do agente — `sessoes_chat/{telefone}/turnos`.
+ * Guarda o system prompt renderizado, a request completa enviada ao modelo
+ * (histórico + mensagem atual) e as mensagens geradas (tool calls inclusos).
+ * Diferente de `mensagens`, nunca é aparado.
+ */
+export interface TurnoLog {
+  persona: Persona;
+  system: string;
+  input: unknown[];
+  generated?: unknown[];
+  reply?: string;
+  error?: string;
+  timestamp: Timestamp;
+}
+
 export interface AppConfig {
   nomeGrupo: string;
   /** Chave Pix da conta do grupo (ex.: CNPJ, e-mail ou EVP da Caixa). */

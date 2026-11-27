@@ -9,6 +9,7 @@ import {
   getConfig,
   inscritosDoResponsavel,
   Timestamp,
+  TurnoLog,
 } from '../firestore';
 import { mensalidadesEmAberto } from '../payments/receipt';
 
@@ -34,6 +35,23 @@ async function appendHistory(telefone: string, userText: string, modelText: stri
   const old = await msgs.orderBy('timestamp', 'desc').offset(MAX_HISTORY).get();
   old.docs.forEach((d) => batch.delete(d.ref));
   await batch.commit();
+}
+
+/** Serializa mensagens genkit para JSON legível no log de turnos. */
+function serializeMessages(msgs: MessageData[]): unknown[] {
+  return msgs.map((m) => ({
+    role: m.role,
+    parts: (m.content ?? []).map((p) => {
+      if (p.text !== undefined) return { text: p.text };
+      if (p.toolRequest) {
+        return { toolRequest: { name: p.toolRequest.name, input: p.toolRequest.input } };
+      }
+      if (p.toolResponse) {
+        return { toolResponse: { name: p.toolResponse.name, output: p.toolResponse.output } };
+      }
+      return p;
+    }),
+  }));
 }
 
 /** Contexto extra injetado no system prompt conforme a persona. */
@@ -106,15 +124,36 @@ export const whatsappReplyFlow = ai.defineFlow(
       { role: 'user', content: [{ text: userText }] },
     ];
 
-    const resp = await ai.generate({
-      model: geminiFlash,
+    const turnoRef = db
+      .collection('sessoes_chat')
+      .doc(input.telefone)
+      .collection('turnos')
+      .doc();
+    const turnoBase: Omit<TurnoLog, 'generated' | 'reply' | 'error'> = {
+      timestamp: Timestamp.now(),
+      persona: pctx.persona,
       system,
-      messages,
-      tools,
-    });
+      input: serializeMessages(messages),
+    };
 
-    const reply = resp.text || 'Desculpe, não consegui processar sua mensagem. Pode repetir?';
-    await appendHistory(input.telefone, input.text, reply);
-    return { reply, persona: pctx.persona };
+    try {
+      const resp = await ai.generate({
+        model: geminiFlash,
+        system,
+        messages,
+        tools,
+      });
+      const reply = resp.text || 'Desculpe, não consegui processar sua mensagem. Pode repetir?';
+      await appendHistory(input.telefone, input.text, reply);
+      await turnoRef.set({
+        ...turnoBase,
+        generated: serializeMessages(resp.messages),
+        reply,
+      });
+      return { reply, persona: pctx.persona };
+    } catch (err) {
+      await turnoRef.set({ ...turnoBase, error: String(err) }).catch(() => {});
+      throw err;
+    }
   },
 );
