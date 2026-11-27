@@ -183,6 +183,20 @@ export async function inscritosDoResponsavel(
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Inscrito) }));
 }
 
+/** Minúsculas, sem acentos e sem espaços nas pontas — base de comparação de nomes. */
+export function normalizarNome(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/** Busca por substring em nome, insensível a acentos e caixa. */
+export function nomeMatch(nome: string, busca: string): boolean {
+  return normalizarNome(nome).includes(normalizarNome(busca));
+}
+
 /** Normaliza o remoteJid/participant da Evolution para "somente dígitos". */
 export function jidToTelefone(jid: string): string {
   return jid.replace(/@.*$/, '').replace(/\D/g, '');

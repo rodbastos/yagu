@@ -8,6 +8,7 @@ import {
   findOrCreateResponsavel,
   Inscrito,
   Mensalidade,
+  nomeMatch,
   Persona,
   Responsavel,
   Timestamp,
@@ -276,8 +277,162 @@ function escalarParaChefia(ctx: ToolContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Tools de escrita — somente chefia
+// Somente chefia — leituras com PII e escritas
 // ---------------------------------------------------------------------------
+
+function buscarInscritos() {
+  return ai.defineTool(
+    {
+      name: 'buscarInscritos',
+      description:
+        'Busca jovens inscritos pelo nome (aceita nome parcial). Retorna ramo, situação e responsáveis.',
+      inputSchema: z.object({
+        nome: z.string().describe('Nome ou parte do nome do jovem.'),
+        incluirInativos: z
+          .boolean()
+          .optional()
+          .describe('Incluir inscritos inativos/desligados (default: somente ativos).'),
+      }),
+      outputSchema: z.object({
+        inscritos: z.array(
+          z.object({
+            nome: z.string(),
+            ramo: z.string(),
+            ativo: z.boolean(),
+            telefone: z.string().optional(),
+            responsaveis: z.array(z.string()).optional(),
+          }),
+        ),
+      }),
+    },
+    async ({ nome, incluirInativos }) => {
+      const snap = await db.collection('inscritos').get();
+      const matches = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Inscrito) }))
+        .filter((i) => (incluirInativos || i.ativo) && nomeMatch(i.nome, nome))
+        .slice(0, 10);
+
+      const inscritos = await Promise.all(
+        matches.map(async (i) => {
+          const respDocs = await Promise.all(
+            (i.responsavelIds ?? []).map((rid) => db.collection('responsaveis').doc(rid).get()),
+          );
+          return {
+            nome: i.nome,
+            ramo: i.ramo,
+            ativo: i.ativo,
+            telefone: i.telefone,
+            responsaveis: respDocs
+              .map((d) => (d.data() as Responsavel | undefined)?.nome)
+              .filter((n): n is string => !!n),
+          };
+        }),
+      );
+      return { inscritos };
+    },
+  );
+}
+
+function buscarAdultos() {
+  return ai.defineTool(
+    {
+      name: 'buscarAdultos',
+      description:
+        'Busca chefes e responsáveis pelo nome (aceita nome parcial). Retorna telefone, papel e jovens vinculados.',
+      inputSchema: z.object({
+        nome: z.string().describe('Nome ou parte do nome.'),
+        papel: z
+          .enum(['todos', 'chefes', 'responsaveis'])
+          .optional()
+          .describe('Filtrar por papel (default: todos).'),
+      }),
+      outputSchema: z.object({
+        adultos: z.array(
+          z.object({
+            nome: z.string(),
+            telefone: z.string(),
+            isChefe: z.boolean(),
+            isento: z.boolean().optional(),
+            inscritos: z.array(z.string()).optional(),
+          }),
+        ),
+      }),
+    },
+    async ({ nome, papel }) => {
+      const snap = await db.collection('responsaveis').get();
+      const matches = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Responsavel) }))
+        .filter(
+          (r) =>
+            nomeMatch(r.nome, nome) &&
+            (papel === 'chefes' ? r.isChefe : papel === 'responsaveis' ? !r.isChefe : true),
+        )
+        .slice(0, 10);
+
+      const adultos = await Promise.all(
+        matches.map(async (r) => {
+          const filhos = await db
+            .collection('inscritos')
+            .where('responsavelIds', 'array-contains', r.id)
+            .where('ativo', '==', true)
+            .get();
+          return {
+            nome: r.nome,
+            telefone: r.telefone,
+            isChefe: r.isChefe,
+            isento: r.isento,
+            inscritos: filhos.docs.map((d) => (d.data() as Inscrito).nome),
+          };
+        }),
+      );
+      return { adultos };
+    },
+  );
+}
+
+function cadastrarAdulto() {
+  return ai.defineTool(
+    {
+      name: 'cadastrarAdulto',
+      description:
+        'Cadastra um adulto: chefe (acesso de chefia) ou responsável/pagador. Se o telefone já estiver cadastrado, retorna o cadastro existente sem alterar.',
+      inputSchema: z.object({
+        nome: z.string(),
+        telefone: z.string().describe('Telefone WhatsApp com DDD (pode vir formatado).'),
+        isChefe: z
+          .boolean()
+          .describe('true = chefe do grupo (passa a falar com o bot como chefia); false = responsável.'),
+        validadeRegistro: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe('Validade do registro UEB do chefe ("AAAA-MM-DD").'),
+        isento: z.boolean().optional().describe('Isento de mensalidades (bolsista).'),
+      }),
+      outputSchema: z.object({
+        adultoId: z.string(),
+        existente: z.boolean().describe('true se o telefone já estava cadastrado.'),
+      }),
+    },
+    async (input) => {
+      const tel = input.telefone.replace(/\D/g, '');
+      const snap = await db
+        .collection('responsaveis')
+        .where('telefone', '==', tel)
+        .limit(1)
+        .get();
+      if (!snap.empty) return { adultoId: snap.docs[0].id, existente: true };
+      const ref = await db.collection('responsaveis').add({
+        nome: input.nome,
+        telefone: tel,
+        isChefe: input.isChefe,
+        ...(input.validadeRegistro ? { validadeRegistro: input.validadeRegistro } : {}),
+        ...(input.isento ? { isento: true } : {}),
+      });
+      return { adultoId: ref.id, existente: false };
+    },
+  );
+}
 
 function cadastrarEvento() {
   return ai.defineTool(
@@ -516,6 +671,9 @@ export function buildTools(ctx: ToolContext) {
         gerarPixMensalidade(ctx),
         listarEventos(ctx),
         infoGrupo(ctx),
+        buscarInscritos(),
+        buscarAdultos(),
+        cadastrarAdulto(),
         cadastrarEvento(),
         enviarAviso(ctx),
         darBaixaMensalidade(),

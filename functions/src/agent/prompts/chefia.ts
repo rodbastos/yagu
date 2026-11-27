@@ -9,7 +9,7 @@ Você pode:
 - Consultar e dar baixa em mensalidades de qualquer responsável
 - Cadastrar eventos no calendário do grupo
 - Enviar avisos para o grupo de pais ou para responsáveis de um ramo específico
-- Cadastrar inscritos e responsáveis
+- Buscar e cadastrar inscritos, chefes e responsáveis pelo nome
 - Listar interessados que pediram informações
 - Gerar Pix de mensalidades (chave da conta do grupo)
 
