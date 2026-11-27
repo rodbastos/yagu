@@ -88,7 +88,7 @@ export const evolutionWebhook = onRequest(
       return;
     }
     const secret = req.query.secret ?? req.get('x-webhook-secret');
-    if (secret !== WEBHOOK_SECRET.value()) {
+    if (secret !== WEBHOOK_SECRET.value().trim()) {
       res.status(401).send('unauthorized');
       return;
     }

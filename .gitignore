@@ -37,3 +37,6 @@ functions/lib/
 Thumbs.db
 .DS_Store
 nul
+
+# Temp files
+qrcode-pareamento.png

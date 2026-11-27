@@ -6,13 +6,13 @@ interface EvolutionRequestOptions {
 }
 
 async function evolutionRequest<T = any>(path: string, options: EvolutionRequestOptions = {}): Promise<T> {
-  const baseUrl = EVOLUTION_BASE_URL.value().replace(/\/$/, '');
+  const baseUrl = EVOLUTION_BASE_URL.value().trim().replace(/\/$/, '');
   const instance = EVOLUTION_INSTANCE.value();
   const res = await fetch(`${baseUrl}${path.replace('{instance}', instance)}`, {
     method: options.method ?? 'POST',
     headers: {
       'Content-Type': 'application/json',
-      apikey: EVOLUTION_API_KEY.value(),
+      apikey: EVOLUTION_API_KEY.value().trim(),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
