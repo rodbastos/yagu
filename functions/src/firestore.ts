@@ -35,6 +35,8 @@ export interface Responsavel {
   /** Apenas dígitos com DDI+DDD, ex.: "5512999999999". Chave de busca do WhatsApp. */
   telefone: string;
   isChefe: boolean;
+  /** Bolsista/isento: a cobrança mensal não gera mensalidades para este responsável. */
+  isento?: boolean;
 }
 
 export interface Mensalidade {
@@ -136,6 +138,22 @@ export async function findResponsavelByTelefone(
   if (snap.empty) return null;
   const doc = snap.docs[0];
   return { id: doc.id, ...(doc.data() as Responsavel) };
+}
+
+/** Busca responsável pelo telefone; cria o doc se não existir. Retorna o id. */
+export async function findOrCreateResponsavel(
+  telefone: string,
+  nome: string,
+): Promise<string> {
+  const tel = telefone.replace(/\D/g, '');
+  const snap = await db
+    .collection('responsaveis')
+    .where('telefone', '==', tel)
+    .limit(1)
+    .get();
+  if (!snap.empty) return snap.docs[0].id;
+  const ref = await db.collection('responsaveis').add({ nome, telefone: tel, isChefe: false });
+  return ref.id;
 }
 
 export async function findInscritoByTelefone(

@@ -4,6 +4,7 @@ import { REGION, SECRETS, TIMEZONE } from '../config';
 import {
   competenciaAtual,
   db,
+  findOrCreateResponsavel,
   getConfig,
   Inscrito,
   Mensalidade,
@@ -21,6 +22,15 @@ function dataVencimento(competencia: string, dia: number): Timestamp {
  * Cobrança mensal: roda todo dia às 09:00 e, no dia configurado
  * (config.diaCobranca), cria a mensalidade do mês para cada responsável
  * com inscritos ativos e enfileira o envio do QR Code Pix.
+ *
+ * Inscrito sem responsável vinculado passa a pagar a própria mensalidade:
+ * criamos/reutilizamos um doc em `responsaveis` com o telefone do jovem
+ * e gravamos o id em `responsavelIds` — nos meses seguintes ele já entra
+ * pelo caminho normal. Sem telefone, o inscrito é ignorado.
+ *
+ * Responsável marcado como isento (bolsista) nunca é cobrado: usamos o
+ * primeiro responsável não-isento da lista, e se todos forem isentos o
+ * inscrito não gera mensalidade.
  *
  * docId = "{responsavelId}_{competencia}" → idempotente em reexecuções.
  */
@@ -41,18 +51,36 @@ export const cobrancaMensal = onSchedule(
     if (hoje !== config.diaCobranca) return;
 
     const competencia = competenciaAtual();
-    const inscritosSnap = await db.collection('inscritos').where('ativo', '==', true).get();
+    const [inscritosSnap, respsSnap] = await Promise.all([
+      db.collection('inscritos').where('ativo', '==', true).get(),
+      db.collection('responsaveis').get(),
+    ]);
+    const isentos = new Set(
+      respsSnap.docs.filter((d) => (d.data() as Responsavel).isento).map((d) => d.id),
+    );
 
-    // Soma o valor por responsável (um inscrito pode ter mais de um responsável;
-    // cobramos apenas o primeiro da lista para não duplicar).
+    // Soma o valor por responsável: cobramos o primeiro não-isento da lista
+    // para não duplicar. Inscrito cujos responsáveis são todos isentos (bolsista)
+    // não gera mensalidade; sem responsável nenhum, cai no autopagamento.
     const porResponsavel = new Map<string, number>();
-    inscritosSnap.docs.forEach((d) => {
+    for (const d of inscritosSnap.docs) {
       const i = d.data() as Inscrito;
-      const rid = i.responsavelIds?.[0];
-      if (!rid) return;
+      const ids = i.responsavelIds ?? [];
+      let rid = ids.find((id) => !isentos.has(id));
+      if (!rid && ids.length) continue; // todos os responsáveis são isentos
+      if (!rid) {
+        const tel = i.telefone?.replace(/\D/g, '');
+        if (!tel) {
+          logger.warn(`cobrancaMensal: inscrito ${d.id} (${i.nome}) sem responsável e sem telefone — ignorado`);
+          continue;
+        }
+        rid = await findOrCreateResponsavel(tel, i.nome);
+        if (isentos.has(rid)) continue; // telefone do jovem já está num cadastro isento
+        await d.ref.update({ responsavelIds: [rid] });
+      }
       const valor = i.valorMensalidade ?? config.valorMensalidadePadrao;
       porResponsavel.set(rid, (porResponsavel.get(rid) ?? 0) + valor);
-    });
+    }
 
     let criadas = 0;
     for (const [responsavelId, valor] of porResponsavel) {

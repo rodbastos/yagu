@@ -21,6 +21,7 @@ export interface Responsavel {
   nome: string;
   telefone: string;
   isChefe: boolean;
+  isento?: boolean;
 }
 
 export interface Mensalidade {

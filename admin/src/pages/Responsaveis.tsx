@@ -1,18 +1,27 @@
 import { useEffect, useState } from 'react';
 import { addDoc, collection, doc, getDocs, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Responsavel } from '../types';
+import { Inscrito, Responsavel } from '../types';
 import { Badge, Btn, inputCls, PageTitle } from '../components/ui';
 
 type ResponsavelDoc = Responsavel & { id: string };
+type InscritoDoc = Inscrito & { id: string };
+
+const formVazio = { nome: '', telefone: '', isChefe: false, isento: false };
 
 export function Responsaveis() {
   const [lista, setLista] = useState<ResponsavelDoc[]>([]);
-  const [form, setForm] = useState({ nome: '', telefone: '', isChefe: false });
+  const [inscritos, setInscritos] = useState<InscritoDoc[]>([]);
+  const [editando, setEditando] = useState<ResponsavelDoc | null>(null);
+  const [form, setForm] = useState(formVazio);
 
   async function carregar() {
-    const snap = await getDocs(collection(db, 'responsaveis'));
+    const [snap, inscSnap] = await Promise.all([
+      getDocs(collection(db, 'responsaveis')),
+      getDocs(collection(db, 'inscritos')),
+    ]);
     setLista(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Responsavel) })).sort((a, b) => a.nome.localeCompare(b.nome)));
+    setInscritos(inscSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Inscrito) })));
   }
   useEffect(() => {
     void carregar();
@@ -20,13 +29,29 @@ export function Responsaveis() {
 
   async function salvar() {
     if (!form.nome.trim() || !form.telefone.trim()) return;
-    await addDoc(collection(db, 'responsaveis'), {
+    const dados = {
       nome: form.nome.trim(),
       telefone: form.telefone.replace(/\D/g, ''),
       isChefe: form.isChefe,
-    });
-    setForm({ nome: '', telefone: '', isChefe: false });
+      isento: form.isento,
+    };
+    if (editando) {
+      await updateDoc(doc(db, 'responsaveis', editando.id), dados);
+    } else {
+      await addDoc(collection(db, 'responsaveis'), dados);
+    }
+    cancelarEdicao();
     await carregar();
+  }
+
+  function iniciarEdicao(r: ResponsavelDoc) {
+    setEditando(r);
+    setForm({ nome: r.nome, telefone: r.telefone, isChefe: r.isChefe, isento: r.isento ?? false });
+  }
+
+  function cancelarEdicao() {
+    setEditando(null);
+    setForm(formVazio);
   }
 
   async function toggleChefe(r: ResponsavelDoc) {
@@ -38,6 +63,11 @@ export function Responsaveis() {
     <div>
       <PageTitle>Responsáveis</PageTitle>
       <div className="mb-4 flex flex-wrap items-end gap-2 rounded-lg bg-white p-4 shadow-sm">
+        {editando && (
+          <div className="w-full text-sm font-medium text-emerald-800">
+            Editando: {editando.nome}
+          </div>
+        )}
         <input className={inputCls} style={{ width: 240 }} placeholder="Nome *" value={form.nome}
           onChange={(e) => setForm({ ...form, nome: e.target.value })} />
         <input className={inputCls} style={{ width: 180 }} placeholder="Telefone WhatsApp * (5512...)" value={form.telefone}
@@ -46,12 +76,18 @@ export function Responsaveis() {
           <input type="checkbox" checked={form.isChefe} onChange={(e) => setForm({ ...form, isChefe: e.target.checked })} />
           É chefe
         </label>
-        <Btn onClick={salvar}>Adicionar</Btn>
+        <label className="flex items-center gap-1 text-sm text-slate-600">
+          <input type="checkbox" checked={form.isento} onChange={(e) => setForm({ ...form, isento: e.target.checked })} />
+          Isento/bolsista
+        </label>
+        <Btn onClick={salvar}>{editando ? 'Salvar' : 'Adicionar'}</Btn>
+        {editando && <Btn variant="ghost" onClick={cancelarEdicao}>Cancelar</Btn>}
       </div>
       <table className="w-full rounded-lg bg-white text-sm shadow-sm">
         <thead>
           <tr className="border-b text-left text-slate-500">
-            <th className="p-3">Nome</th><th className="p-3">Telefone</th><th className="p-3">Papel</th><th className="p-3" />
+            <th className="p-3">Nome</th><th className="p-3">Telefone</th><th className="p-3">Papel</th>
+            <th className="p-3">Inscritos</th><th className="p-3" />
           </tr>
         </thead>
         <tbody>
@@ -59,14 +95,26 @@ export function Responsaveis() {
             <tr key={r.id} className="border-b last:border-0">
               <td className="p-3 font-medium">{r.nome}</td>
               <td className="p-3">{r.telefone}</td>
-              <td className="p-3">{r.isChefe ? <Badge tone="green">Chefia</Badge> : <Badge tone="slate">Responsável</Badge>}</td>
-              <td className="p-3"><Btn variant="ghost" onClick={() => toggleChefe(r)}>{r.isChefe ? 'Remover chefia' : 'Tornar chefe'}</Btn></td>
+              <td className="p-3">
+                <div className="flex gap-1">
+                  {r.isChefe ? <Badge tone="green">Chefia</Badge> : <Badge tone="slate">Responsável</Badge>}
+                  {r.isento && <Badge tone="yellow">Isento</Badge>}
+                </div>
+              </td>
+              <td className="p-3">
+                {inscritos.filter((i) => (i.responsavelIds ?? []).includes(r.id)).map((i) => i.nome).join(', ') || '—'}
+              </td>
+              <td className="flex gap-1 p-3">
+                <Btn variant="ghost" onClick={() => iniciarEdicao(r)}>Editar</Btn>
+                <Btn variant="ghost" onClick={() => toggleChefe(r)}>{r.isChefe ? 'Remover chefia' : 'Tornar chefe'}</Btn>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
       <p className="mt-3 text-xs text-slate-500">
         O telefone é a chave que identifica quem fala com o bot no WhatsApp. <code>isChefe</code> libera comandos administrativos.
+        <code>Isento/bolsista</code> não recebe cobranças de mensalidade — se todos os responsáveis de um inscrito forem isentos, nenhuma mensalidade é gerada.
       </p>
     </div>
   );

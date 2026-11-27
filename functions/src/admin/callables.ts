@@ -1,7 +1,7 @@
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { CallableRequest } from 'firebase-functions/v2/https';
 import { REGION, SECRETS } from '../config';
-import { db, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
+import { db, findOrCreateResponsavel, Inscrito, Mensalidade, Responsavel, Timestamp } from '../firestore';
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 
@@ -15,7 +15,9 @@ interface ImportLinha {
   nomeInscrito: string;
   ramo: string;
   registroUEB?: string;
-  telefoneResponsavel: string;
+  telefoneResponsavel?: string;
+  /** Telefone WhatsApp do próprio jovem (persona `jovem` / autopagamento). */
+  telefoneInscrito?: string;
   nomeResponsavel?: string;
   valorMensalidade?: number;
 }
@@ -25,6 +27,8 @@ const RAMOS = ['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro'];
 /**
  * Importação em lote (CSV do painel admin).
  * Cria responsável por telefone se não existir; atualiza inscrito com mesmo nome+ramo.
+ * Sem telefoneResponsavel o inscrito fica sem responsável — na cobrança ele vira
+ * seu próprio pagador via telefoneInscrito (ver cobrancaMensal).
  */
 export const importInscritos = onCall(
   { region: REGION },
@@ -42,27 +46,20 @@ export const importInscritos = onCall(
 
     for (const [idx, linha] of linhas.entries()) {
       try {
-        if (!linha.nomeInscrito || !linha.telefoneResponsavel || !RAMOS.includes(linha.ramo)) {
-          erros.push(`linha ${idx + 1}: nomeInscrito, ramo válido e telefoneResponsavel são obrigatórios`);
+        const telResp = String(linha.telefoneResponsavel ?? '').replace(/\D/g, '');
+        const telInscrito = String(linha.telefoneInscrito ?? '').replace(/\D/g, '');
+        if (!linha.nomeInscrito || !RAMOS.includes(linha.ramo) || (!telResp && !telInscrito)) {
+          erros.push(`linha ${idx + 1}: nomeInscrito, ramo válido e ao menos um telefone são obrigatórios`);
           continue;
         }
-        const tel = String(linha.telefoneResponsavel).replace(/\D/g, '');
-        let responsavelId: string | undefined = respPorTelefone.get(tel);
-        if (!responsavelId) {
-          const snap = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
-          if (snap.empty) {
-            const ref = await db.collection('responsaveis').add({
-              nome: linha.nomeResponsavel ?? 'Responsável',
-              telefone: tel,
-              isChefe: false,
-            });
-            responsavelId = ref.id;
-          } else {
-            responsavelId = snap.docs[0].id;
+        let responsavelId: string | undefined;
+        if (telResp) {
+          responsavelId = respPorTelefone.get(telResp);
+          if (!responsavelId) {
+            responsavelId = await findOrCreateResponsavel(telResp, linha.nomeResponsavel ?? 'Responsável');
+            respPorTelefone.set(telResp, responsavelId);
           }
-          respPorTelefone.set(tel, responsavelId);
         }
-        if (!responsavelId) continue;
 
         const existing = await db
           .collection('inscritos')
@@ -75,19 +72,21 @@ export const importInscritos = onCall(
             nome: linha.nomeInscrito,
             ramo: linha.ramo,
             registroUEB: linha.registroUEB ?? null,
+            telefone: telInscrito || null,
             ativo: true,
             valorMensalidade: linha.valorMensalidade ?? null,
-            responsavelIds: [responsavelId],
+            responsavelIds: responsavelId ? [responsavelId] : [],
           });
           criados++;
         } else {
           const data = existing.docs[0].data() as Inscrito;
           const ids = new Set(data.responsavelIds ?? []);
-          ids.add(responsavelId);
+          if (responsavelId) ids.add(responsavelId);
           await existing.docs[0].ref.update({
             responsavelIds: [...ids],
             ativo: true,
             registroUEB: linha.registroUEB ?? data.registroUEB ?? null,
+            telefone: telInscrito || data.telefone || null,
           });
           atualizados++;
         }

@@ -121,9 +121,13 @@ export const evolutionWebhook = onRequest(
       }
 
       // Jovem com atendimento desligado → resposta fixa, sem IA.
+      // Não intercepta quem também é responsável (ex.: jovem autopagante).
       if (!config.atenderJovens) {
-        const inscrito = await findInscritoByTelefone(msg.senderTelefone);
-        if (inscrito) {
+        const [inscrito, resp] = await Promise.all([
+          findInscritoByTelefone(msg.senderTelefone),
+          findResponsavelByTelefone(msg.senderTelefone),
+        ]);
+        if (inscrito && !resp) {
           await sendText(
             msg.remoteJid,
             `Oi, ${inscrito.nome}! Sou o assistente do grupo. Para informações, ` +

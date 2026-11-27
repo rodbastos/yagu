@@ -5,6 +5,7 @@ import {
   AppConfig,
   db,
   Evento,
+  findOrCreateResponsavel,
   Inscrito,
   Mensalidade,
   Persona,
@@ -415,19 +416,10 @@ function cadastrarInscrito() {
       outputSchema: z.object({ inscritoId: z.string(), responsavelId: z.string() }),
     },
     async (input) => {
-      const tel = input.telefoneResponsavel.replace(/\D/g, '');
-      let responsavelId: string;
-      const existing = await db.collection('responsaveis').where('telefone', '==', tel).limit(1).get();
-      if (existing.empty) {
-        const ref = await db.collection('responsaveis').add({
-          nome: input.nomeResponsavel ?? 'Responsável',
-          telefone: tel,
-          isChefe: false,
-        });
-        responsavelId = ref.id;
-      } else {
-        responsavelId = existing.docs[0].id;
-      }
+      const responsavelId = await findOrCreateResponsavel(
+        input.telefoneResponsavel,
+        input.nomeResponsavel ?? 'Responsável',
+      );
       const ref = await db.collection('inscritos').add({
         nome: input.nome,
         ramo: input.ramo,
