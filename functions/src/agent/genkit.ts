@@ -10,4 +10,4 @@ export const ai = genkit({
   plugins: [googleAI()],
 });
 
-export const geminiFlash = googleAI.model('gemini-2.5-flash');
+export const geminiFlash = googleAI.model('gemini-3.8-flash');
