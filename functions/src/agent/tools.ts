@@ -563,20 +563,46 @@ function cadastrarEvento() {
 }
 
 function enviarAviso(ctx: ToolContext) {
+  // Canais broadcast configurados no admin — a IA escolhe pelo nome,
+  // usando a descrição "uso" de cada um (vai na description da tool).
+  const canais = (ctx.config.canaisBroadcast ?? []).filter(
+    (c) => c.nome?.trim() && c.jid?.trim(),
+  );
   return ai.defineTool(
     {
       name: 'enviarAviso',
       description:
-        'Envia um aviso para o grupo de pais, para os responsáveis de um ramo, ou para um telefone específico.',
+        'Envia um aviso para o grupo de pais, para um canal broadcast configurado, para os responsáveis de um ramo, ou para um telefone específico.' +
+        (canais.length
+          ? ` Canais disponíveis (destino="canal"): ${canais
+              .map((c) => `"${c.nome}"${c.uso ? ` — ${c.uso}` : ''}`)
+              .join('; ')}.`
+          : ''),
       inputSchema: z.object({
-        destino: z.enum(['grupo_pais', 'ramo', 'telefone']),
+        destino: z.enum(['grupo_pais', 'ramo', 'telefone', 'canal']),
         ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']).optional(),
         telefone: z.string().optional(),
+        canal: canais.length
+          ? z
+              .enum(canais.map((c) => c.nome.trim()) as [string, ...string[]])
+              .optional()
+          : z.never().optional(),
         texto: z.string().describe('Texto do aviso.'),
       }),
-      outputSchema: z.object({ destinatarios: z.number() }),
+      outputSchema: z.object({
+        destinatarios: z.number(),
+        erro: z.string().optional(),
+      }),
     },
-    async ({ destino, ramo, telefone, texto }) => {
+    async ({ destino, ramo, telefone, canal, texto }) => {
+      if (destino === 'canal') {
+        const alvo = canais.find((c) => c.nome === canal);
+        if (!alvo) {
+          return { destinatarios: 0, erro: 'Canal não configurado ou sem JID.' };
+        }
+        await enqueueWhatsapp({ to: alvo.jid, kind: 'text', text: `📢 ${texto}` });
+        return { destinatarios: 1 };
+      }
       if (destino === 'grupo_pais') {
         if (!ctx.config.grupoPaisJid) return { destinatarios: 0 };
         await enqueueWhatsapp({ to: ctx.config.grupoPaisJid, kind: 'text', text: `📢 ${texto}` });

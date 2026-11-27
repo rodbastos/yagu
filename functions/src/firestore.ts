@@ -135,6 +135,16 @@ export interface TurnoLog {
   timestamp: Timestamp;
 }
 
+/** Canal broadcast extra configurável no admin (máx. 4). */
+export interface CanalBroadcast {
+  /** Nome curto do canal — usado pela IA para escolher o destino do aviso. */
+  nome: string;
+  /** JID do grupo/canal WhatsApp (ex.: "12036...@g.us", "...@newsletter"). */
+  jid: string;
+  /** Descrição de quando usar o canal — lida pela IA na escolha do destino. */
+  uso?: string;
+}
+
 export interface AppConfig {
   nomeGrupo: string;
   /** Chave Pix da conta do grupo (ex.: CNPJ, e-mail ou EVP da Caixa). */
@@ -150,6 +160,8 @@ export interface AppConfig {
   grupoChefiaJid?: string;
   /** JID do grupo de pais/responsáveis para avisos broadcast. */
   grupoPaisJid?: string;
+  /** Canais broadcast extras (máx. 4) — destinos adicionais da tool enviarAviso. */
+  canaisBroadcast?: CanalBroadcast[];
   /** Se false, o agente não conversa com jovens — orienta a falar com os responsáveis. */
   atenderJovens: boolean;
   /** Texto livre com informações institucionais: horário de reunião, endereço, como ingressar etc. */

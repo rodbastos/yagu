@@ -76,6 +76,13 @@ export interface Interessado {
   status: StatusInteressado;
 }
 
+export interface CanalBroadcast {
+  nome: string;
+  jid: string;
+  /** Quando usar o canal — lido pela IA na escolha do destino do aviso. */
+  uso?: string;
+}
+
 export interface AppConfig {
   nomeGrupo: string;
   chavePix: string;
@@ -86,6 +93,8 @@ export interface AppConfig {
   diaVencimento: number;
   grupoChefiaJid?: string;
   grupoPaisJid?: string;
+  /** Canais broadcast extras (máx. 4) — destinos adicionais da tool enviarAviso. */
+  canaisBroadcast?: CanalBroadcast[];
   atenderJovens: boolean;
   infoGrupo?: string;
 }

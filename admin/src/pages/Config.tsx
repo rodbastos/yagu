@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { AppConfig } from '../types';
+import { AppConfig, CanalBroadcast } from '../types';
 import { Btn, inputCls, PageTitle } from '../components/ui';
+
+const MAX_CANAIS = 4;
 
 const vazio: AppConfig = {
   nomeGrupo: '',
@@ -29,8 +31,18 @@ export function Config() {
   }, []);
 
   async function salvar() {
-    await setDoc(doc(db, 'config', 'app'), cfg);
+    const canaisBroadcast = (cfg.canaisBroadcast ?? []).filter(
+      (c) => c.nome.trim() && c.jid.trim(),
+    );
+    await setDoc(doc(db, 'config', 'app'), { ...cfg, canaisBroadcast });
+    setCfg({ ...cfg, canaisBroadcast });
     setMsg('Configurações salvas.');
+  }
+
+  function setCanal(i: number, patch: Partial<CanalBroadcast>) {
+    const canaisBroadcast = [...(cfg.canaisBroadcast ?? [])];
+    canaisBroadcast[i] = { ...canaisBroadcast[i], ...patch };
+    setCfg({ ...cfg, canaisBroadcast });
   }
 
   const campo = (
@@ -76,6 +88,69 @@ export function Config() {
         </div>
         {campo('JID do grupo da chefia (ex.: 1203...@g.us)', 'grupoChefiaJid')}
         {campo('JID do grupo de pais (avisos broadcast)', 'grupoPaisJid')}
+        <div className="border-t border-slate-200 pt-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-700">
+              Canais broadcast extras (até {MAX_CANAIS})
+            </span>
+            {(cfg.canaisBroadcast?.length ?? 0) < MAX_CANAIS && (
+              <Btn
+                variant="ghost"
+                onClick={() =>
+                  setCfg({
+                    ...cfg,
+                    canaisBroadcast: [
+                      ...(cfg.canaisBroadcast ?? []),
+                      { nome: '', jid: '', uso: '' },
+                    ],
+                  })
+                }
+              >
+                + Adicionar
+              </Btn>
+            )}
+          </div>
+          {(cfg.canaisBroadcast ?? []).map((canal, i) => (
+            <div key={i} className="mb-2 space-y-2 rounded border border-slate-200 p-2">
+              <div className="flex gap-2">
+                <input
+                  className={inputCls}
+                  placeholder="Nome (ex.: Pais do Lobinho)"
+                  value={canal.nome}
+                  onChange={(e) => setCanal(i, { nome: e.target.value })}
+                />
+                <input
+                  className={inputCls}
+                  placeholder="JID (1203...@g.us ou ...@newsletter)"
+                  value={canal.jid}
+                  onChange={(e) => setCanal(i, { jid: e.target.value.trim() })}
+                />
+                <Btn
+                  variant="ghost"
+                  onClick={() =>
+                    setCfg({
+                      ...cfg,
+                      canaisBroadcast: (cfg.canaisBroadcast ?? []).filter(
+                        (_, j) => j !== i,
+                      ),
+                    })
+                  }
+                >
+                  Remover
+                </Btn>
+              </div>
+              <input
+                className={inputCls}
+                placeholder="Quando usar — a IA lê isso para escolher o canal (ex.: avisos só da ala Lobinho)"
+                value={canal.uso ?? ''}
+                onChange={(e) => setCanal(i, { uso: e.target.value })}
+              />
+            </div>
+          ))}
+          <p className="text-xs text-slate-500">
+            Nome e "quando usar" são apresentados à IA na hora de escolher o destino do aviso.
+          </p>
+        </div>
         <label className="flex items-center gap-2 text-sm text-slate-600">
           <input
             type="checkbox"

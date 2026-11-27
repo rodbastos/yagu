@@ -12,6 +12,7 @@ O Yagu atende pais, chefia, jovens e curiosos no WhatsApp usando **Gemini** (via
   - **Jovem** — eventos e informações do grupo, sem dados financeiros (safeguarding)
   - **Curioso** — FAQ do grupo e captura de interesse para a chefia retornar
 - 👥 **Resposta em grupos**: dentro de um grupo do WhatsApp, o Yagu só responde a mensagens que começam com `!` (ex.: `!eventos`) — e apenas quando quem envia é da **chefia**; o restante da conversa é ignorado
+- 📣 **Canais broadcast configuráveis**: até 4 grupos/canais extras de WhatsApp (`@g.us` ou `@newsletter`) cadastrados no painel com nome + "quando usar" — a IA lê a descrição e escolhe o canal certo na hora de enviar o aviso
 - 🎙️ **Transcrição de áudio**: áudios recebidos são transcritos pelo Gemini no webhook e a transcrição vira o texto da mensagem respondida pelo agente
 - 💰 **Cobrança mensal automática**: QR Code Pix gerado localmente (BR Code, sem gateway) + copia-e-cola, enviados no dia configurado com rate limiting (~3s/mensagem via Cloud Tasks). Responsáveis marcados como **isentos (bolsistas)** nunca são cobrados; inscrito sem responsável vinculado passa a **pagar a própria mensalidade** (autopagamento)
 - 📸 **Baixa automática por comprovante**: o pai manda foto/PDF do comprovante Pix, o Gemini extrai valor/recebedor/E2E e dá baixa no Firestore

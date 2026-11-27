@@ -109,7 +109,7 @@ curl -X POST "$EVO/webhook/set/yagu" -H "apikey: $KEY" -H "Content-Type: applica
    ```
 3. Entrar no painel → **Configurações** e preencher:
    - nome do grupo, **chave Pix** da Caixa, nome/cidade do recebedor
-   - `grupoChefiaJid` / `grupoPaisJid` (ver nota abaixo)
+   - `grupoChefiaJid` / `grupoPaisJid` (ver nota abaixo) e, se quiser, até 4 canais broadcast extras (`canaisBroadcast`) com nome + "quando usar" — a IA escolhe o canal na tool `enviarAviso`
    - valor/dia de cobrança/vencimento, `atenderJovens`, info institucional
 4. Cadastrar responsáveis com `isChefe` marcado para os chefes.
 
