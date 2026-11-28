@@ -156,11 +156,11 @@ export interface Aviso {
   ativo: boolean;
   tipo: TipoAviso;
   /** Template com placeholders {{chave}} — obrigatório para tipo 'texto'. */
-  template?: string;
+  template?: string | null;
   /** Parâmetros do gerador de sistema (ex.: { marcos: [7,1] } no lembreteEvento). */
   params?: Record<string, unknown> | null;
-  /** Só usado por tipo 'texto' — rotinas de sistema têm roteamento interno. */
-  destino?: DestinoAviso;
+  /** Destino do aviso — rotinas sem destino próprio têm roteamento interno. */
+  destino?: DestinoAviso | null;
   recorrencia: RecorrenciaAviso;
   /** Próximo disparo; null = ainda não calculado (dispatcher preenche). */
   proximoEnvioEm?: Timestamp | null;

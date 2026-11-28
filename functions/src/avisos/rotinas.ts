@@ -25,12 +25,7 @@ import {
   TipoAviso,
 } from '../firestore';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
-import {
-  gerarOuAtualizarPix,
-  enviarCobrancaPix,
-  TEMPLATE_COBRANCA,
-  TEMPLATE_COBRANCA_CAPTION,
-} from '../payments/cobranca';
+import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 
 const BRL = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 

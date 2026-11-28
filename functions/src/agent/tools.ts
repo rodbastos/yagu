@@ -3,8 +3,10 @@ import { Query, DocumentSnapshot } from 'firebase-admin/firestore';
 import { ai } from './genkit';
 import {
   AppConfig,
+  Aviso,
   ConviteEvento,
   db,
+  DestinoAviso,
   Evento,
   findOrCreateResponsavel,
   findResponsavelByTelefone,
@@ -16,10 +18,14 @@ import {
   normalizarTelefone,
   nomeMatch,
   Persona,
+  RecorrenciaAviso,
   Responsavel,
   Timestamp,
   variantesTelefone,
 } from '../firestore';
+import { TIMEZONE } from '../config';
+import { hojeBrasil, proximoEnvio } from '../avisos/agenda';
+import { descricaoDestino, descricaoRecorrencia } from '../avisos/descricao';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import {
   adicionarChefes,
@@ -1430,6 +1436,285 @@ function darBaixaPagamentoEvento() {
 }
 
 // ---------------------------------------------------------------------------
+// Avisos agendados — somente chefia
+// ---------------------------------------------------------------------------
+
+/** Campos de agenda compartilhados entre agendarAviso e editarAviso. */
+const RECORRENCIA_INPUT = {
+  recorrencia: z
+    .enum(['unico', 'diario', 'semanal', 'mensal'])
+    .optional()
+    .describe('Frequência do envio (default: "unico").'),
+  dataHora: z
+    .string()
+    .optional()
+    .describe('Obrigatório para "unico": "AAAA-MM-DD HH:mm" (só a data = 09:00).'),
+  hora: z.string().optional().describe('"HH:mm" para diario/semanal/mensal (default "09:00").'),
+  diaSemana: z
+    .number()
+    .int()
+    .min(0)
+    .max(6)
+    .optional()
+    .describe('Semanal: 0=domingo … 6=sábado.'),
+  diaMes: z.number().int().min(1).max(28).optional().describe('Mensal: dia do mês (1-28).'),
+};
+
+interface RecorrenciaInput {
+  recorrencia?: 'unico' | 'diario' | 'semanal' | 'mensal';
+  dataHora?: string;
+  hora?: string;
+  diaSemana?: number;
+  diaMes?: number;
+}
+
+/** Converte os campos de agenda em RecorrenciaAviso; string = mensagem de erro. */
+function montaRecorrencia(i: RecorrenciaInput): RecorrenciaAviso | string {
+  const hora = /^\d{1,2}:\d{2}$/.test(i.hora ?? '') ? i.hora! : '09:00';
+  switch (i.recorrencia ?? 'unico') {
+    case 'unico': {
+      if (!i.dataHora) {
+        return 'Para aviso único informe dataHora ("AAAA-MM-DD HH:mm" ou só a data = 09:00).';
+      }
+      const s = i.dataHora.trim();
+      const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2})/.exec(s);
+      const iso = m
+        ? `${m[1]}T${m[2]}:00-03:00`
+        : /^\d{4}-\d{2}-\d{2}$/.test(s)
+          ? `${s}T${hora}:00-03:00`
+          : null;
+      if (!iso) return 'dataHora inválida — use "AAAA-MM-DD HH:mm".';
+      return { tipo: 'unico', em: Timestamp.fromDate(new Date(iso)) };
+    }
+    case 'diario':
+      return { tipo: 'diario', hora };
+    case 'semanal':
+      if (i.diaSemana == null) return 'Para recorrência semanal informe diaSemana (0=domingo … 6=sábado).';
+      return { tipo: 'semanal', diaSemana: i.diaSemana, hora };
+    case 'mensal':
+      if (!i.diaMes) return 'Para recorrência mensal informe diaMes (1-28).';
+      return { tipo: 'mensal', diaMes: i.diaMes, hora };
+  }
+}
+
+function listarAvisos() {
+  return ai.defineTool(
+    {
+      name: 'listarAvisos',
+      description:
+        'Lista os avisos e lembretes agendados — rotinas automáticas do sistema e avisos customizados — com agenda, destino, status e próximo envio.',
+      inputSchema: z.object({
+        somenteAtivos: z.boolean().optional().describe('Somente avisos ativos (default: todos).'),
+      }),
+      outputSchema: z.object({
+        avisos: z.array(
+          z.object({
+            titulo: z.string(),
+            tipo: z.string(),
+            sistema: z.boolean(),
+            ativo: z.boolean(),
+            agenda: z.string(),
+            destino: z.string(),
+            proximoEnvio: z.string().optional(),
+          }),
+        ),
+      }),
+    },
+    async ({ somenteAtivos }) => {
+      const snap = await db.collection('avisos').get();
+      let docs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Aviso) }));
+      if (somenteAtivos) docs = docs.filter((a) => a.ativo);
+      docs.sort((a, b) => Number(b.sistema) - Number(a.sistema) || a.titulo.localeCompare(b.titulo));
+      return {
+        avisos: docs.map((a) => ({
+          titulo: a.titulo,
+          tipo: a.tipo,
+          sistema: a.sistema,
+          ativo: a.ativo,
+          agenda: descricaoRecorrencia(a.recorrencia),
+          destino: descricaoDestino(a.destino),
+          proximoEnvio: a.proximoEnvioEm
+            ? a.proximoEnvioEm.toDate().toLocaleString('pt-BR', { timeZone: TIMEZONE })
+            : undefined,
+        })),
+      };
+    },
+  );
+}
+
+function agendarAviso(ctx: ToolContext) {
+  const canais = (ctx.config.canaisBroadcast ?? []).filter(
+    (c) => c.nome?.trim() && c.jid?.trim(),
+  );
+  return ai.defineTool(
+    {
+      name: 'agendarAviso',
+      description:
+        'Agenda um aviso/lembrete para envio futuro ou recorrente (uma vez, diário, semanal ou mensal). O texto aceita placeholders {{nome}}, {{grupo.nome}}, {{hoje}}, {{competencia}} e {{valorAberto}} (destino em_atraso). Use enviarAviso para envio imediato; use listarAvisos para conferir o que já está agendado.',
+      inputSchema: z.object({
+        titulo: z.string().describe('Nome curto que identifica o aviso na lista.'),
+        texto: z.string().describe('Texto do aviso (aceita placeholders).'),
+        destino: z
+          .enum([
+            'grupo_pais',
+            'grupo_chefia',
+            'todos_responsaveis',
+            'chefes',
+            'ramo',
+            'em_atraso',
+            'convidados_evento',
+            'telefone',
+            'canal',
+          ])
+          .describe('Para quem enviar.'),
+        ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']).optional(),
+        evento: EVENTO_NOME.describe('Obrigatório para destino "convidados_evento".'),
+        telefone: z.string().optional().describe('Obrigatório para destino "telefone".'),
+        canal: canais.length
+          ? z.enum(canais.map((c) => c.nome.trim()) as [string, ...string[]]).optional()
+          : z.never().optional(),
+        ...RECORRENCIA_INPUT,
+      }),
+      outputSchema: z.object({
+        ok: z.boolean(),
+        erro: z.string().optional(),
+        avisoId: z.string().optional(),
+        proximoEnvio: z.string().optional(),
+      }),
+    },
+    async (input) => {
+      let destino: DestinoAviso;
+      switch (input.destino) {
+        case 'grupo_pais':
+          destino = { tipo: 'grupoPais' };
+          break;
+        case 'grupo_chefia':
+          destino = { tipo: 'grupoChefia' };
+          break;
+        case 'todos_responsaveis':
+          destino = { tipo: 'segmento', segmento: 'todosResponsaveis' };
+          break;
+        case 'chefes':
+          destino = { tipo: 'segmento', segmento: 'chefes' };
+          break;
+        case 'ramo':
+          if (!input.ramo) return { ok: false, erro: 'Para destino "ramo" informe o ramo.' };
+          destino = { tipo: 'segmento', segmento: 'responsaveisRamo', ramo: input.ramo };
+          break;
+        case 'em_atraso':
+          destino = { tipo: 'segmento', segmento: 'responsaveisEmAtraso' };
+          break;
+        case 'convidados_evento': {
+          const ev = await resolverEvento(input.evento);
+          if (!ev) return { ok: false, erro: 'Evento não encontrado para os convidados.' };
+          destino = { tipo: 'segmento', segmento: 'convidadosEvento', eventoId: ev.id };
+          break;
+        }
+        case 'telefone':
+          if (!input.telefone) return { ok: false, erro: 'Para destino "telefone" informe o telefone.' };
+          destino = { tipo: 'jid', jid: normalizarTelefone(input.telefone) };
+          break;
+        case 'canal': {
+          const alvo = canais.find((c) => c.nome === input.canal);
+          if (!alvo) return { ok: false, erro: 'Canal não configurado ou sem JID.' };
+          destino = { tipo: 'canal', nome: alvo.nome };
+          break;
+        }
+      }
+
+      const rec = montaRecorrencia(input);
+      if (typeof rec === 'string') return { ok: false, erro: rec };
+      const proxima = proximoEnvio(rec, hojeBrasil());
+      if (!proxima) return { ok: false, erro: 'A data/hora informada já passou.' };
+
+      const ref = await db.collection('avisos').add({
+        sistema: false,
+        titulo: input.titulo,
+        tipo: 'texto',
+        ativo: true,
+        template: input.texto,
+        destino,
+        recorrencia: rec,
+        proximoEnvioEm: proxima,
+        criadoEm: Timestamp.now(),
+      } satisfies Omit<Aviso, 'params' | 'ultimoEnvioEm'>);
+      return {
+        ok: true,
+        avisoId: ref.id,
+        proximoEnvio: proxima.toDate().toLocaleString('pt-BR', { timeZone: TIMEZONE }),
+      };
+    },
+  );
+}
+
+function editarAviso() {
+  return ai.defineTool(
+    {
+      name: 'editarAviso',
+      description:
+        'Pausa, reativa, reagenda, edita o texto ou remove um aviso agendado (busca parcial pelo título). Rotinas de sistema podem ser pausadas, reativadas, reagendadas e ter o texto editado — nunca removidas.',
+      inputSchema: z.object({
+        titulo: z.string().describe('Nome (ou parte) do aviso/rotina.'),
+        acao: z.enum(['pausar', 'ativar', 'reagendar', 'editar_texto', 'remover']),
+        texto: z.string().optional().describe('Novo texto (para acao="editar_texto").'),
+        ...RECORRENCIA_INPUT,
+      }),
+      outputSchema: z.object({
+        ok: z.boolean(),
+        titulo: z.string().optional(),
+        motivo: z.string().optional(),
+        opcoes: z.array(z.object({ titulo: z.string() })).optional(),
+      }),
+    },
+    async (input) => {
+      const snap = await db.collection('avisos').get();
+      const alvos = snap.docs.filter((d) =>
+        nomeMatch((d.data() as Aviso).titulo, input.titulo),
+      );
+      if (!alvos.length) {
+        return { ok: false, motivo: 'Nenhum aviso encontrado — confira os títulos com listarAvisos.' };
+      }
+      if (alvos.length > 1) {
+        return {
+          ok: false,
+          motivo: 'Mais de um aviso corresponde — especifique o título.',
+          opcoes: alvos.map((d) => ({ titulo: (d.data() as Aviso).titulo })),
+        };
+      }
+      const alvo = alvos[0];
+      const a = alvo.data() as Aviso;
+
+      switch (input.acao) {
+        case 'pausar':
+          await alvo.ref.update({ ativo: false });
+          break;
+        case 'ativar':
+          // proximoEnvioEm=null → dispatcher recalcula pela recorrência atual.
+          await alvo.ref.update({ ativo: true, proximoEnvioEm: null });
+          break;
+        case 'remover':
+          if (a.sistema) {
+            return { ok: false, motivo: 'Rotina de sistema não pode ser removida — use "pausar".' };
+          }
+          await alvo.ref.delete();
+          break;
+        case 'editar_texto':
+          if (!input.texto) return { ok: false, motivo: 'Informe o novo texto.' };
+          await alvo.ref.update({ template: input.texto });
+          break;
+        case 'reagendar': {
+          const rec = montaRecorrencia({ ...input, recorrencia: input.recorrencia ?? a.recorrencia.tipo });
+          if (typeof rec === 'string') return { ok: false, motivo: rec };
+          await alvo.ref.update({ recorrencia: rec, proximoEnvioEm: null });
+          break;
+        }
+      }
+      return { ok: true, titulo: a.titulo };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Montagem por persona
 // ---------------------------------------------------------------------------
 
@@ -1454,6 +1739,9 @@ export function buildTools(ctx: ToolContext) {
         cadastrarAdulto(),
         cadastrarEvento(),
         enviarAviso(ctx),
+        listarAvisos(),
+        agendarAviso(ctx),
+        editarAviso(),
         darBaixaMensalidade(),
         cadastrarInscrito(),
         listarInteressados(),
