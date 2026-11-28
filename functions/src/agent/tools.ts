@@ -8,6 +8,7 @@ import {
   db,
   DestinoAviso,
   Evento,
+  findInscritoByTelefone,
   findOrCreateResponsavel,
   findResponsavelByTelefone,
   Inscrito,
@@ -764,6 +765,215 @@ function cadastrarInscrito() {
         responsavelIds: responsavelId ? [responsavelId] : [],
       });
       return { inscritoId: ref.id, responsavelId };
+    },
+  );
+}
+
+function editarCadastro() {
+  return ai.defineTool(
+    {
+      name: 'editarCadastro',
+      description:
+        'Edita qualquer campo de um cadastro existente — jovem inscrito (nome, ramo, ativo, registro UEB, validade, valor de mensalidade, telefone, responsáveis vinculados) ou adulto (nome, telefone, isChefe, isento, validade). Localiza pelo nome (match parcial) ou pelo id; só altera os campos informados. Em campos de texto opcionais, "" remove o valor.',
+      inputSchema: z.object({
+        tipo: z
+          .enum(['inscrito', 'adulto'])
+          .describe('inscrito = jovem; adulto = responsável ou chefe.'),
+        nome: z
+          .string()
+          .optional()
+          .describe('Nome (ou parte) para localizar o cadastro. Omita se informar id.'),
+        id: z
+          .string()
+          .optional()
+          .describe('Id do documento — use quando o nome for ambíguo (vem em "candidatos").'),
+        incluirInativos: z
+          .boolean()
+          .optional()
+          .describe('Buscar também inscritos desligados (default: somente ativos).'),
+        novoNome: z.string().optional(),
+        telefone: z
+          .string()
+          .optional()
+          .describe(
+            'Telefone WhatsApp com DDD. No inscrito pode ser removido com ""; no adulto é obrigatório.',
+          ),
+        validadeRegistro: z
+          .string()
+          .regex(/^(\d{4}-\d{2}-\d{2})?$/)
+          .optional()
+          .describe('"AAAA-MM-DD"; "" remove.'),
+        ramo: z.enum(['Lobinho', 'Escoteiro', 'Senior', 'Pioneiro']).optional(),
+        ativo: z.boolean().optional().describe('false desliga o jovem.'),
+        registroUEB: z.string().optional().describe('"" remove.'),
+        valorMensalidade: z
+          .number()
+          .optional()
+          .describe('Valor específico da mensalidade para este jovem.'),
+        voltarValorPadrao: z
+          .boolean()
+          .optional()
+          .describe('true limpa valorMensalidade e volta ao valor padrão do grupo.'),
+        adicionarResponsaveis: z
+          .array(
+            z.object({
+              telefone: z.string(),
+              nome: z
+                .string()
+                .optional()
+                .describe('Nome — usado se o telefone ainda não for cadastrado.'),
+            }),
+          )
+          .optional()
+          .describe('Responsáveis a vincular ao jovem (cria o cadastro se o telefone não existir).'),
+        removerResponsaveis: z
+          .array(z.string())
+          .optional()
+          .describe('Telefones de responsáveis a desvincular do jovem.'),
+        isChefe: z
+          .boolean()
+          .optional()
+          .describe('true promove a chefe; false rebaixa a responsável.'),
+        isento: z.boolean().optional().describe('Isento de mensalidades (bolsista).'),
+      }),
+      outputSchema: z.object({
+        ok: z.boolean().optional(),
+        id: z.string().optional(),
+        alterados: z.array(z.string()).optional(),
+        erro: z.string().optional(),
+        candidatos: z
+          .array(z.object({ id: z.string(), nome: z.string(), detalhe: z.string() }))
+          .optional()
+          .describe('Nome ambíguo: repita a chamada com o id do cadastro correto.'),
+      }),
+    },
+    async (input) => {
+      const isInscrito = input.tipo === 'inscrito';
+      if (isInscrito && (input.isChefe !== undefined || input.isento !== undefined)) {
+        return { erro: 'isChefe/isento só valem para adultos — use tipo "adulto".' };
+      }
+      if (
+        !isInscrito &&
+        (input.ramo !== undefined ||
+          input.ativo !== undefined ||
+          input.registroUEB !== undefined ||
+          input.valorMensalidade !== undefined ||
+          input.voltarValorPadrao ||
+          input.adicionarResponsaveis?.length ||
+          input.removerResponsaveis?.length ||
+          input.incluirInativos)
+      ) {
+        return {
+          erro: 'Campos de jovem (ramo, ativo, registroUEB, mensalidade, responsáveis) só valem para tipo "inscrito".',
+        };
+      }
+
+      const col = isInscrito ? 'inscritos' : 'responsaveis';
+      let alvo: DocumentSnapshot | undefined;
+      if (input.id) {
+        const d = await db.collection(col).doc(input.id).get();
+        if (!d.exists) return { erro: 'Cadastro não encontrado para o id informado.' };
+        alvo = d;
+      } else {
+        if (!input.nome) return { erro: 'Informe nome ou id do cadastro.' };
+        const snap = await db.collection(col).get();
+        const matches = snap.docs.filter((d) => {
+          const data = d.data();
+          return (
+            nomeMatch(data.nome as string, input.nome!) &&
+            (isInscrito ? input.incluirInativos || (data as Inscrito).ativo : true)
+          );
+        });
+        if (!matches.length) {
+          return {
+            erro: `Nenhum ${isInscrito ? 'jovem ativo' : 'adulto'} encontrado com esse nome${isInscrito ? ' (tente incluirInativos)' : ''}.`,
+          };
+        }
+        if (matches.length > 1) {
+          return {
+            erro: 'Nome ambíguo — repita a chamada com o id.',
+            candidatos: matches.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                nome: data.nome as string,
+                detalhe: isInscrito
+                  ? `${(data as Inscrito).ramo}${(data as Inscrito).ativo ? '' : ' (inativo)'}`
+                  : `${(data as Responsavel).isChefe ? 'chefe' : 'responsável'} · ${(data as Responsavel).telefone}`,
+              };
+            }),
+          };
+        }
+        alvo = matches[0];
+      }
+
+      const updates: Record<string, unknown> = {};
+      const alterados: string[] = [];
+      const set = (campo: string, valor: unknown) => {
+        updates[campo] = valor;
+        alterados.push(campo);
+      };
+
+      if (input.novoNome) set('nome', input.novoNome.trim());
+      if (input.validadeRegistro !== undefined) {
+        set('validadeRegistro', input.validadeRegistro || null);
+      }
+
+      if (isInscrito) {
+        const i = alvo.data() as Inscrito;
+        if (input.ramo) set('ramo', input.ramo);
+        if (input.ativo !== undefined) set('ativo', input.ativo);
+        if (input.registroUEB !== undefined) set('registroUEB', input.registroUEB || null);
+        if (input.valorMensalidade !== undefined) {
+          set('valorMensalidade', input.valorMensalidade);
+        } else if (input.voltarValorPadrao) {
+          set('valorMensalidade', null);
+        }
+        if (input.telefone !== undefined) {
+          const tel = input.telefone ? normalizarTelefone(input.telefone) : null;
+          if (tel) {
+            const outro = await findInscritoByTelefone(tel);
+            if (outro && outro.id !== alvo.id) {
+              return { erro: `Telefone já está vinculado ao jovem ${outro.nome}.` };
+            }
+          }
+          set('telefone', tel);
+        }
+        const ids = new Set(i.responsavelIds ?? []);
+        for (const r of input.adicionarResponsaveis ?? []) {
+          const rid = await findOrCreateResponsavel(r.telefone, r.nome ?? 'Responsável');
+          ids.add(rid);
+        }
+        for (const tel of input.removerResponsaveis ?? []) {
+          const resp = await findResponsavelByTelefone(tel);
+          if (resp) ids.delete(resp.id);
+        }
+        const antes = [...(i.responsavelIds ?? [])].sort();
+        const depois = [...ids].sort();
+        if (JSON.stringify(antes) !== JSON.stringify(depois)) {
+          set('responsavelIds', [...ids]);
+        }
+      } else {
+        if (input.isChefe !== undefined) set('isChefe', input.isChefe);
+        if (input.isento !== undefined) set('isento', input.isento);
+        if (input.telefone !== undefined) {
+          if (!input.telefone) {
+            return { erro: 'Telefone do adulto é obrigatório — não pode ser removido.' };
+          }
+          const tel = normalizarTelefone(input.telefone);
+          const outro = await findResponsavelByTelefone(tel);
+          if (outro && outro.id !== alvo.id) {
+            return { erro: `Telefone já pertence a ${outro.nome}.` };
+          }
+          set('telefone', tel);
+        }
+      }
+
+      if (!alterados.length) {
+        return { erro: 'Nada para alterar — informe ao menos um campo novo.' };
+      }
+      await alvo.ref.update(updates);
+      return { ok: true, id: alvo.id, alterados };
     },
   );
 }
@@ -1744,6 +1954,7 @@ export function buildTools(ctx: ToolContext) {
         editarAviso(),
         darBaixaMensalidade(),
         cadastrarInscrito(),
+        editarCadastro(),
         listarInteressados(),
         removerInteressado(),
         resumoInadimplencia(),
