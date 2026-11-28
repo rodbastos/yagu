@@ -48,12 +48,7 @@ const ROTULO_SEGMENTO: Record<SegmentoAviso, string> = {
 };
 
 /** Rotinas em que o doc carrega destino próprio (demais têm roteamento interno). */
-const TIPO_TEM_DESTINO = new Set<TipoAviso>([
-  'texto',
-  'lembreteEvento',
-  'validadeRegistro',
-  'resumoSemanal',
-]);
+const TIPO_TEM_DESTINO = new Set<TipoAviso>(['texto', 'lembreteEvento', 'resumoSemanal']);
 
 const TIPO_TEMPLATE_LABEL: Record<TipoAviso, string> = {
   texto: 'Texto do aviso',
@@ -72,7 +67,7 @@ const TIPO_PLACEHOLDERS: Record<TipoAviso, string> = {
     '{{marco}} {{evento.titulo}} {{evento.data}} {{evento.local}} {{evento.descricao}}',
   validadeRegistro: '{{nome}} {{frase}} {{prazo}} {{vencimento}} {{grupo.nome}}',
   resumoSemanal:
-    '{{grupo.nome}} {{diasEventos}} {{linhasEventos}} {{competencia}} {{pagas}} {{pendentes}} {{atrasadas}} {{aberto}}',
+    '{{grupo.nome}} {{diasEventos}} {{linhasEventos}} {{competencia}} {{pagas}} {{pendentes}} {{atrasadas}} {{aberto}} {{linhasRegistros}} (seção opcional)',
 };
 
 /** Mesma regra do backend (avisos/template.ts) — usada no preview do editor. */
@@ -110,7 +105,9 @@ const CTX_EXEMPLO: Record<string, unknown> = {
   vencimento: '31/03/2027',
   linhas: '• João (Escoteiro) — vence em 30 dias (31/03/2027)',
   diasEventos: 14,
+  diasRegistro: 30,
   linhasEventos: '• 15/12/2026 — Acampamento — 8/20 confirmados, 5 pagos',
+  linhasRegistros: '• João (Escoteiro) — vence em 12 dias (15/12/2026)\n• Maria (chefia) — venceu há 3 dias',
   pagas: 12,
   pendentes: 5,
   atrasadas: 3,
@@ -180,8 +177,8 @@ interface Draft {
   marcos: string;
   diasAviso: string;
   diasEventos: number;
+  diasRegistro: number;
   templateCaption: string;
-  templateResumo: string;
 }
 
 const draftVazio: Draft = {
@@ -204,8 +201,8 @@ const draftVazio: Draft = {
   marcos: '7, 1',
   diasAviso: '30, 7, 0, -3',
   diasEventos: 14,
+  diasRegistro: 30,
   templateCaption: '',
-  templateResumo: '',
 };
 
 function draftDoAviso(a: Aviso): Draft {
@@ -240,8 +237,8 @@ function draftDoAviso(a: Aviso): Draft {
     marcos: ((p.marcos as number[]) ?? [7, 1]).join(', '),
     diasAviso: ((p.diasAviso as number[]) ?? [30, 7, 0, -3]).join(', '),
     diasEventos: (p.diasEventos as number) ?? 14,
+    diasRegistro: (p.diasRegistro as number) ?? 30,
     templateCaption: (p.templateCaption as string) ?? '',
-    templateResumo: (p.templateResumo as string) ?? '',
   };
 }
 
@@ -455,13 +452,10 @@ function AvisoModal({
       }
       case 'validadeRegistro': {
         const diasAviso = parseListaNums(draft.diasAviso);
-        return {
-          diasAviso: diasAviso.length ? diasAviso : [30, 7, 0, -3],
-          templateResumo: draft.templateResumo || null,
-        };
+        return { diasAviso: diasAviso.length ? diasAviso : [30, 7, 0, -3] };
       }
       case 'resumoSemanal':
-        return { diasEventos: draft.diasEventos };
+        return { diasEventos: draft.diasEventos, diasRegistro: draft.diasRegistro };
       default:
         return null;
     }
@@ -493,7 +487,7 @@ function AvisoModal({
         proximoEnvioEm: null, // dispatcher recalcula
         template: draft.template || null,
         params: montaParams(),
-        ...(temDestino ? { destino: montaDestino() } : {}),
+        destino: temDestino ? montaDestino() : null,
         ...(sistema ? {} : { titulo: draft.titulo.trim() }),
       });
     } else {
@@ -668,12 +662,6 @@ function AvisoModal({
           </p>
         </>
       )}
-      {tipo === 'validadeRegistro' && (
-        <p className="text-xs text-slate-500">
-          Destino apenas do resumo consolidado — os avisos individuais vão ao telefone de cada
-          responsável.
-        </p>
-      )}
     </div>
   );
 
@@ -771,30 +759,40 @@ function AvisoModal({
                 onChange={(e) => set({ diasAviso: e.target.value })}
               />
             </label>
-            <label className="block">
-              Template do resumo p/ chefia (opcional — {'{{linhas}}'} {'{{grupo.nome}}'})
-              <textarea
-                className={inputCls}
-                rows={2}
-                value={draft.templateResumo}
-                onChange={(e) => set({ templateResumo: e.target.value })}
-              />
-            </label>
+            <p className="text-xs text-slate-500">
+              Os avisos vão automaticamente ao telefone de cada pessoa com registro nos marcos. A
+              lista consolidada para a chefia sai na seção "Registros UEB" do resumo semanal.
+            </p>
           </div>
         );
       case 'resumoSemanal':
         return (
-          <label className="block rounded border border-slate-200 p-3 text-sm text-slate-600">
-            Janela de eventos (dias à frente)
-            <input
-              type="number"
-              min={1}
-              className={inputCls}
-              style={{ width: 90 }}
-              value={draft.diasEventos}
-              onChange={(e) => set({ diasEventos: Number(e.target.value) })}
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-3 rounded border border-slate-200 p-3 text-sm text-slate-600">
+            <label className="flex items-center gap-1">
+              Eventos nos próximos
+              <input
+                type="number"
+                min={1}
+                className={inputCls}
+                style={{ width: 70 }}
+                value={draft.diasEventos}
+                onChange={(e) => set({ diasEventos: Number(e.target.value) })}
+              />
+              dias
+            </label>
+            <label className="flex items-center gap-1">
+              Registros UEB vencendo em até
+              <input
+                type="number"
+                min={0}
+                className={inputCls}
+                style={{ width: 70 }}
+                value={draft.diasRegistro}
+                onChange={(e) => set({ diasRegistro: Number(e.target.value) })}
+              />
+              dias
+            </label>
+          </div>
         );
       default:
         return null;

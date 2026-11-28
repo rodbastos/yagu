@@ -47,15 +47,13 @@ export const TEMPLATE_VALIDADE =
   'Olá, {{nome}}! {{frase}} {{prazo}} (vencimento {{vencimento}}). ' +
   'Providencie a renovação junto à chefia do {{grupo.nome}}.';
 
-export const TEMPLATE_VALIDADE_RESUMO =
-  '📋 *Validade de registro UEB — {{grupo.nome}}*\n\n{{linhas}}';
-
 export const TEMPLATE_RESUMO =
   '📊 *Resumo semanal — {{grupo.nome}}*\n\n' +
   '*Eventos ({{diasEventos}} dias):*\n{{linhasEventos}}\n\n' +
   '*Mensalidades {{competencia}}:*\n' +
   '• Pagas: {{pagas}}\n• Pendentes: {{pendentes}}\n• Atrasadas: {{atrasadas}}\n' +
-  '• Em aberto: {{aberto}}';
+  '• Em aberto: {{aberto}}' +
+  '{{#linhasRegistros}}\n\n*Registros UEB a vencer/vencidos:*\n{{linhasRegistros}}{{/linhasRegistros}}';
 
 function diasPara(ts: Timestamp, base: Date): number {
   const diff = ts.toDate().getTime() - base.getTime();
@@ -309,20 +307,19 @@ export async function rotinaLembreteEvento(aviso: Aviso): Promise<void> {
 }
 
 /**
- * Validade de registro UEB: avisa responsável/chefe nos marcos
+ * Validade de registro UEB: avisa responsável/chefe no telefone nos marcos
  * `params.diasAviso` (default [30,7,0,-3] — 0 = vence hoje, negativo =
- * vencido) e manda resumo consolidado para `aviso.destino` (default chefia).
- * Templates: `aviso.template` = aviso individual ({{nome}}, {{frase}},
- * {{prazo}}, {{vencimento}}); `params.templateResumo` = resumo ({{linhas}}).
+ * vencido). Sem destino configurável — o consolidado para a chefia sai na
+ * seção "Registros UEB" do resumoSemanal.
+ * Template: `aviso.template` ({{nome}}, {{frase}}, {{prazo}}, {{vencimento}}).
  */
 export async function rotinaValidadeRegistro(aviso: Aviso): Promise<void> {
   const marcos = (aviso.params?.diasAviso as number[]) ?? DIAS_AVISO_REGISTRO;
   const template = aviso.template || TEMPLATE_VALIDADE;
-  const templateResumo = (aviso.params?.templateResumo as string) || TEMPLATE_VALIDADE_RESUMO;
   const config = await getConfig();
   const base = ctxGlobal(config);
   const hoje = hojeBrasil();
-  const resumo: string[] = [];
+  let avisosEnviados = 0;
 
   const avisar = async (to: string, ctx: Record<string, unknown>) => {
     await enqueueWhatsapp({
@@ -330,24 +327,23 @@ export async function rotinaValidadeRegistro(aviso: Aviso): Promise<void> {
       kind: 'text',
       text: renderTemplate(template, { ...base, ...ctx }),
     });
+    avisosEnviados++;
   };
 
   // --- Responsáveis/chefes: aviso no próprio telefone ---
   const respsSnap = await db.collection('responsaveis').get();
   for (const doc of respsSnap.docs) {
     const r = doc.data() as Responsavel;
-    if (!r.validadeRegistro) continue;
+    if (!r.validadeRegistro || !r.telefone) continue;
     const dias = diasParaVencer(r.validadeRegistro, hoje);
     if (dias === null || !marcos.includes(dias)) continue;
 
-    const ctx = {
+    await avisar(r.telefone, {
       nome: r.nome,
       frase: 'Seu registro UEB',
       prazo: prazoValidade(dias),
       vencimento: formatarData(r.validadeRegistro),
-    };
-    if (r.telefone) await avisar(r.telefone, ctx);
-    resumo.push(`• ${r.nome} (chefia) — ${prazoValidade(dias)} (${formatarData(r.validadeRegistro)})`);
+    });
   }
 
   // --- Inscritos: aviso aos responsáveis (ou ao próprio jovem, se autopagador) ---
@@ -383,33 +379,22 @@ export async function rotinaValidadeRegistro(aviso: Aviso): Promise<void> {
         prazo,
         vencimento,
       });
-      telefones.add(i.telefone);
-    }
-    resumo.push(
-      `• ${i.nome} (${i.ramo}) — ${prazo} (${vencimento})` +
-        (telefones.size ? '' : ' ⚠️ sem contato'),
-    );
-  }
-
-  // --- Resumo consolidado (destino do doc; default: chefia) ---
-  if (resumo.length) {
-    const destinatarios = await destinoBroadcast(aviso, config, 'grupoChefia');
-    const text = renderTemplate(templateResumo, { ...base, linhas: resumo.join('\n') });
-    for (const d of destinatarios) {
-      await enqueueWhatsapp({ to: d.to, kind: 'text', text });
     }
   }
 
-  logger.info(`validadeRegistro executado: ${resumo.length} registro(s) nos marcos de aviso`);
+  logger.info(`validadeRegistro executado: ${avisosEnviados} aviso(s) enviado(s)`);
 }
 
 /**
  * Resumo para a chefia: próximos eventos (`params.diasEventos`, default 14)
- * + situação das mensalidades do mês. Destino: `aviso.destino` (default
- * chefia). Template com {{linhasEventos}}, {{pagas}}, {{aberto}} etc.
+ * + situação das mensalidades do mês + registros UEB vencidos ou a vencer
+ * em `params.diasRegistro` dias (default 30 — seção omitida se vazia).
+ * Destino: `aviso.destino` (default chefia). Template com {{linhasEventos}},
+ * {{pagas}}, {{aberto}}, {{linhasRegistros}} etc.
  */
 export async function rotinaResumoSemanal(aviso: Aviso): Promise<void> {
   const diasEventos = (aviso.params?.diasEventos as number) ?? 14;
+  const diasRegistro = (aviso.params?.diasRegistro as number) ?? 30;
   const template = aviso.template || TEMPLATE_RESUMO;
   const config = await getConfig();
   const base = ctxGlobal(config);
@@ -462,6 +447,29 @@ export async function rotinaResumoSemanal(aviso: Aviso): Promise<void> {
     }
   });
 
+  // Registros UEB vencidos ou vencendo dentro de `diasRegistro` dias
+  const hoje = hojeBrasil();
+  const linhasRegistros: { dias: number; linha: string }[] = [];
+  const pushRegistro = (nome: string, detalhe: string, validade: string) => {
+    const dias = diasParaVencer(validade, hoje);
+    if (dias === null || dias > diasRegistro) return;
+    linhasRegistros.push({
+      dias,
+      linha: `• ${nome} (${detalhe}) — ${prazoValidade(dias)} (${formatarData(validade)})`,
+    });
+  };
+  const respsSnap = await db.collection('responsaveis').get();
+  for (const doc of respsSnap.docs) {
+    const r = doc.data() as Responsavel;
+    if (r.validadeRegistro) pushRegistro(r.nome, 'chefia', r.validadeRegistro);
+  }
+  const inscritosSnap = await db.collection('inscritos').where('ativo', '==', true).get();
+  for (const doc of inscritosSnap.docs) {
+    const i = doc.data() as Inscrito;
+    if (i.validadeRegistro) pushRegistro(i.nome, i.ramo, i.validadeRegistro);
+  }
+  linhasRegistros.sort((a, b) => a.dias - b.dias);
+
   const text = renderTemplate(template, {
     ...base,
     diasEventos,
@@ -471,6 +479,9 @@ export async function rotinaResumoSemanal(aviso: Aviso): Promise<void> {
     pendentes,
     atrasadas,
     aberto: BRL(aberto),
+    linhasRegistros: linhasRegistros.length
+      ? linhasRegistros.map((l) => l.linha).join('\n')
+      : undefined,
   });
   for (const d of destinatarios) {
     await enqueueWhatsapp({ to: d.to, kind: 'text', text });

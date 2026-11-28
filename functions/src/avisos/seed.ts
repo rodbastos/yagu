@@ -9,7 +9,6 @@ import {
   TEMPLATE_LEMBRETE_MENSALIDADE,
   TEMPLATE_LEMBRETE_EVENTO,
   TEMPLATE_VALIDADE,
-  TEMPLATE_VALIDADE_RESUMO,
   TEMPLATE_RESUMO,
 } from './rotinas';
 
@@ -63,8 +62,7 @@ const AVISOS_SISTEMA: AvisoSistema[] = [
     tipo: 'validadeRegistro',
     recorrencia: { tipo: 'diario', hora: '09:40' },
     template: TEMPLATE_VALIDADE,
-    destino: { tipo: 'grupoChefia' },
-    params: { diasAviso: DIAS_AVISO_REGISTRO, templateResumo: TEMPLATE_VALIDADE_RESUMO },
+    params: { diasAviso: DIAS_AVISO_REGISTRO },
   },
   {
     id: 'resumo-semanal-chefia',
@@ -73,7 +71,7 @@ const AVISOS_SISTEMA: AvisoSistema[] = [
     recorrencia: { tipo: 'semanal', diaSemana: 1, hora: '08:00' },
     template: TEMPLATE_RESUMO,
     destino: { tipo: 'grupoChefia' },
-    params: { diasEventos: 14 },
+    params: { diasEventos: 14, diasRegistro: 30 },
   },
 ];
 
