@@ -77,10 +77,13 @@ const AVISOS_SISTEMA: AvisoSistema[] = [
   },
 ];
 
+export const IDS_AVISOS_SISTEMA = AVISOS_SISTEMA.map((s) => s.id);
+
 /**
  * Cria os docs das rotinas de sistema se não existirem (`.create()` —
- * idempotente, nunca sobrescreve edições feitas no admin). Chamada pelo
- * dispatcher a cada execução.
+ * idempotente, nunca sobrescreve edições feitas no admin). O dispatcher só
+ * chama quando falta algum slug — docs novos nunca nascem vencidos
+ * (`proximoEnvio` só retorna instante futuro).
  */
 export async function seedAvisosSistema(): Promise<void> {
   const agora = hojeBrasil();

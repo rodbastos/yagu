@@ -5,7 +5,7 @@ import { REGION, SECRETS, TIMEZONE } from '../config';
 import { Aviso, db, Timestamp } from '../firestore';
 import { hojeBrasil, proximoEnvio } from '../avisos/agenda';
 import { GERADORES } from '../avisos/rotinas';
-import { seedAvisosSistema } from '../avisos/seed';
+import { IDS_AVISOS_SISTEMA, seedAvisosSistema } from '../avisos/seed';
 
 /**
  * Reivindica um aviso vencido: re-lê em transação, confirma que ainda está
@@ -31,29 +31,34 @@ async function claimAviso(ref: DocumentReference): Promise<Aviso | null> {
 }
 
 /**
- * Dispatcher de avisos — roda a cada 10 min e dispara os docs de `avisos`
+ * Dispatcher de avisos — roda a cada 30 min e dispara os docs de `avisos`
  * vencidos (`ativo && proximoEnvioEm <= agora`). Substitui as crons fixas:
  * cada rotina de sistema e cada aviso customizado é um doc gerenciável na
  * página de Avisos do admin. A granularidade mínima de agendamento é o
- * intervalo deste sweep (10 min).
+ * intervalo deste sweep (30 min). O seed só roda quando falta algum doc de
+ * sistema — a coleção já foi lida para o sweep.
  */
 export const avisosAgendados = onSchedule(
   {
     region: REGION,
     secrets: SECRETS,
-    schedule: '*/10 * * * *',
+    schedule: '*/30 * * * *',
     timeZone: TIMEZONE,
     memory: '512MiB',
     timeoutSeconds: 540,
   },
   async () => {
-    await seedAvisosSistema();
-    const snap = await db.collection('avisos').where('ativo', '==', true).get();
+    const snap = await db.collection('avisos').get();
+    const ids = new Set(snap.docs.map((d) => d.id));
+    if (IDS_AVISOS_SISTEMA.some((id) => !ids.has(id))) {
+      await seedAvisosSistema();
+    }
     const agora = hojeBrasil();
     let disparados = 0;
 
     for (const doc of snap.docs) {
       const aviso = doc.data() as Aviso;
+      if (!aviso.ativo) continue;
 
       // Bootstrap: doc sem proximoEnvioEm (recriado/reagendado no admin) →
       // calcula e grava; se a recorrência não tem próximo, desativa.

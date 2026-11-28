@@ -370,7 +370,7 @@ export function Avisos() {
         </tbody>
       </table>
       <p className="mt-3 max-w-2xl text-xs text-slate-500">
-        Os avisos são disparados por uma rotina que roda a cada 10 minutos — o "próximo envio" é
+        Os avisos são disparados por uma rotina que roda a cada 30 minutos — o "próximo envio" é
         recalculado automaticamente após cada disparo (ou ao salvar uma alteração).
       </p>
 
