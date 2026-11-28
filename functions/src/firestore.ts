@@ -53,6 +53,8 @@ export interface Mensalidade {
   vencimento?: Timestamp;
   pagoEm?: Timestamp;
   comprovanteE2E?: string;
+  /** Texto livre (cobrança manual, ex. "Mar, Abr e Mai — João e Maria") anexado ao lembrete/cobrança. */
+  descricao?: string;
   criadoEm: Timestamp;
 }
 

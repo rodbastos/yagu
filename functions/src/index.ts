@@ -16,6 +16,8 @@ export { avisosAgendados } from './cron/avisosAgendados';
 export {
   importInscritos,
   baixarMensalidade,
+  criarMensalidade,
+  excluirMensalidade,
   reenviarPix,
   convidarInscritosEvento,
   enviarConvitesEvento,

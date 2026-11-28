@@ -56,6 +56,8 @@ export async function enviarCobrancaPix(input: {
   qrPngBase64: string;
   valor: number;
   competencia: string;
+  /** Texto livre anexado à mensagem (cobrança manual/consolidada). */
+  descricao?: string;
   templates?: { texto?: string; caption?: string };
 }): Promise<void> {
   const [ano, mes] = input.competencia.split('-');
@@ -73,7 +75,9 @@ export async function enviarCobrancaPix(input: {
   await enqueueWhatsapp({
     to: input.telefone,
     kind: 'text',
-    text: renderTemplate(input.templates?.texto ?? TEMPLATE_COBRANCA, ctx),
+    text:
+      renderTemplate(input.templates?.texto ?? TEMPLATE_COBRANCA, ctx) +
+      (input.descricao ? `\n${input.descricao}` : ''),
   });
   await enqueueWhatsapp({ to: input.telefone, kind: 'text', text: input.copiaECola });
 }

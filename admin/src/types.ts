@@ -34,6 +34,7 @@ export interface Mensalidade {
   pixCopiaECola?: string;
   vencimento?: Timestamp;
   pagoEm?: Timestamp;
+  descricao?: string;
 }
 
 export interface Evento {

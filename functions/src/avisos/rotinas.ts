@@ -60,7 +60,7 @@ function diasPara(ts: Timestamp, base: Date): number {
   return Math.round(diff / (24 * 60 * 60 * 1000));
 }
 
-function dataVencimento(competencia: string, dia: number): Timestamp {
+export function dataVencimento(competencia: string, dia: number): Timestamp {
   const [ano, mes] = competencia.split('-').map(Number);
   return Timestamp.fromDate(new Date(ano, mes - 1, dia, 12, 0, 0));
 }
@@ -255,7 +255,13 @@ export async function rotinaLembreteMensalidade(aviso: Aviso): Promise<void> {
       valor: BRL(m.valor),
       situacao: dias > 0 ? `vence em ${dias} dia(s)` : 'está em atraso',
     });
-    await enqueueWhatsapp({ to: resp.telefone, kind: 'text', text });
+    // descricao é anexada fora do template: docs de aviso antigos podem ter
+    // template salvo sem o placeholder e a info não pode se perder.
+    await enqueueWhatsapp({
+      to: resp.telefone,
+      kind: 'text',
+      text: m.descricao ? `${text}\n${m.descricao}` : text,
+    });
     await enqueueWhatsapp({ to: resp.telefone, kind: 'text', text: copiaECola });
   }
   logger.info('lembreteMensalidade executado');

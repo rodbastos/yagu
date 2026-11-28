@@ -6,6 +6,7 @@ import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import { adicionarChefes, adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
 import { parseDataRegistro } from '../avisos/registro';
+import { dataVencimento } from '../avisos/rotinas';
 
 function assertAdmin(req: CallableRequest): void {
   if (!req.auth?.token?.admin) {
@@ -161,7 +162,102 @@ export const reenviarPix = onCall(
       qrPngBase64,
       valor: m.valor,
       competencia: m.competencia,
+      descricao: m.descricao,
     });
+    return { ok: true };
+  },
+);
+
+/**
+ * Cobrança manual de mensalidade: competência, valor, vencimento e descrição
+ * livres — permite consolidar meses/inscritos numa cobrança única
+ * (ex. "Mar, Abr e Mai — João e Maria"). docId `{responsavelId}_{competencia}`
+ * com `.create()`: falha se já existir (excluir antes pelo painel).
+ * `enviarAgora` dispara o Pix na hora; sem ele, o lembrete agendado envia.
+ */
+export const criarMensalidade = onCall(
+  { region: REGION, secrets: SECRETS },
+  async (req) => {
+    assertAdmin(req);
+    const { responsavelId, competencia, valor, vencimento, descricao, enviarAgora } =
+      req.data ?? {};
+    const comp = String(competencia ?? '');
+    if (!responsavelId || !/^\d{4}-\d{2}$/.test(comp)) {
+      throw new HttpsError('invalid-argument', 'responsavelId e competencia "AAAA-MM" são obrigatórios.');
+    }
+    const v = Number(valor);
+    if (!Number.isFinite(v) || v <= 0) {
+      throw new HttpsError('invalid-argument', 'valor deve ser maior que zero.');
+    }
+    let venc: Timestamp | null = null;
+    if (vencimento) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(vencimento));
+      if (!m) throw new HttpsError('invalid-argument', 'vencimento deve ser "AAAA-MM-DD".');
+      venc = Timestamp.fromDate(new Date(+m[1], +m[2] - 1, +m[3], 12, 0, 0));
+    }
+
+    const respSnap = await db.collection('responsaveis').doc(String(responsavelId)).get();
+    if (!respSnap.exists) throw new HttpsError('not-found', 'Responsável não encontrado.');
+
+    const config = await getConfig();
+    const ref = db.collection('mensalidades').doc(`${responsavelId}_${comp}`);
+    const desc = String(descricao ?? '').trim();
+    try {
+      await ref.create({
+        responsavelId,
+        competencia: comp,
+        valor: v,
+        status: 'PENDENTE',
+        vencimento: venc ?? dataVencimento(comp, config.diaVencimento),
+        ...(desc ? { descricao: desc } : {}),
+        criadoEm: Timestamp.now(),
+      } satisfies Omit<Mensalidade, 'pixTxid' | 'pixCopiaECola'>);
+    } catch (err: any) {
+      if (err?.code === 6 || err?.code === 'already-exists') {
+        throw new HttpsError(
+          'already-exists',
+          `Já existe mensalidade de ${comp} para este responsável — exclua-a antes de recriar.`,
+        );
+      }
+      throw err;
+    }
+
+    let pixEnviado = false;
+    if (enviarAgora) {
+      const resp = respSnap.data() as Responsavel;
+      if (resp.telefone) {
+        const m = (await ref.get()).data() as Mensalidade;
+        const { copiaECola, qrPngBase64 } = await gerarOuAtualizarPix(ref.id, m, config);
+        await enviarCobrancaPix({
+          telefone: resp.telefone,
+          nomeResponsavel: resp.nome,
+          copiaECola,
+          qrPngBase64,
+          valor: v,
+          competencia: comp,
+          descricao: m.descricao,
+        });
+        pixEnviado = true;
+      }
+    }
+    return { ok: true, id: ref.id, pixEnviado };
+  },
+);
+
+/** Exclui mensalidade em aberto (PENDENTE/ATRASADO). Pagas são preservadas — use estorno. */
+export const excluirMensalidade = onCall(
+  { region: REGION },
+  async (req) => {
+    assertAdmin(req);
+    const { mensalidadeId } = req.data ?? {};
+    if (!mensalidadeId) throw new HttpsError('invalid-argument', 'mensalidadeId obrigatório.');
+    const ref = db.collection('mensalidades').doc(mensalidadeId);
+    const snap = await ref.get();
+    if (!snap.exists) throw new HttpsError('not-found', 'Mensalidade não encontrada.');
+    if ((snap.data() as Mensalidade).status === 'PAGO') {
+      throw new HttpsError('failed-precondition', 'Mensalidade paga não pode ser excluída (use estorno).');
+    }
+    await ref.delete();
     return { ok: true };
   },
 );
