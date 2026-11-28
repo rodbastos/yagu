@@ -1,6 +1,7 @@
 import { AppConfig, db, Mensalidade } from '../firestore';
 import { buildTxid, gerarPixCopiaECola, gerarPixQrPngBase64 } from './pix';
 import { enqueueWhatsapp } from '../tasks/sendWhatsapp';
+import { renderTemplate } from '../avisos/template';
 
 /**
  * Garante que a mensalidade tem BR Code + txid gerados e persistidos.
@@ -34,8 +35,19 @@ export async function gerarOuAtualizarPix(
   return { copiaECola, qrPngBase64, txid };
 }
 
+export const TEMPLATE_COBRANCA =
+  `Olá, {{nome}}! Segue o Pix da mensalidade de {{competencia}} ` +
+  `no valor de {{valor}}.\n\n` +
+  `Após o pagamento, você pode enviar a foto ou PDF do comprovante aqui mesmo ` +
+  `que a baixa é feita automaticamente. Obrigado!\n\n` +
+  `Pix copia e cola na mensagem abaixo:`;
+
+export const TEMPLATE_COBRANCA_CAPTION = 'Mensalidade {{competencia}} — {{valor}}';
+
 /**
  * Enfileira o envio da cobrança (imagem QR + texto copia-e-cola) para um telefone.
+ * `templates` permite customizar caption/texto via placeholders
+ * ({{nome}}, {{competencia}} "MM/AAAA", {{valor}} "R$ X,XX") — default acima.
  */
 export async function enviarCobrancaPix(input: {
   telefone: string;
@@ -44,24 +56,24 @@ export async function enviarCobrancaPix(input: {
   qrPngBase64: string;
   valor: number;
   competencia: string;
+  templates?: { texto?: string; caption?: string };
 }): Promise<void> {
   const [ano, mes] = input.competencia.split('-');
-  const valorFmt = input.valor.toFixed(2).replace('.', ',');
+  const ctx = {
+    nome: input.nomeResponsavel,
+    competencia: `${mes}/${ano}`,
+    valor: `R$ ${input.valor.toFixed(2).replace('.', ',')}`,
+  };
   await enqueueWhatsapp({
     to: input.telefone,
     kind: 'image',
     imageBase64: input.qrPngBase64,
-    caption: `Mensalidade ${mes}/${ano} — R$ ${valorFmt}`,
+    caption: renderTemplate(input.templates?.caption ?? TEMPLATE_COBRANCA_CAPTION, ctx),
   });
   await enqueueWhatsapp({
     to: input.telefone,
     kind: 'text',
-    text:
-      `Olá, ${input.nomeResponsavel}! Segue o Pix da mensalidade de ${mes}/${ano} ` +
-      `no valor de R$ ${valorFmt}.\n\n` +
-      `Após o pagamento, você pode enviar a foto ou PDF do comprovante aqui mesmo ` +
-      `que a baixa é feita automaticamente. Obrigado!\n\n` +
-      `Pix copia e cola na mensagem abaixo:`,
+    text: renderTemplate(input.templates?.texto ?? TEMPLATE_COBRANCA, ctx),
   });
   await enqueueWhatsapp({ to: input.telefone, kind: 'text', text: input.copiaECola });
 }

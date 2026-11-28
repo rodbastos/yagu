@@ -111,6 +111,63 @@ export interface Interessado {
   status: StatusInteressado;
 }
 
+// ---------------------------------------------------------------------------
+// Avisos agendados — `avisos/{id}`
+// ---------------------------------------------------------------------------
+
+/**
+ * 'texto' é o tipo customizado (template + destino); os demais são rotinas de
+ * sistema com gerador próprio em `avisos/rotinas.ts` (criadas via seed, docs
+ * com slug fixo — podem ser pausadas/reagendadas na página de Avisos, nunca
+ * removidas).
+ */
+export type TipoAviso =
+  | 'texto'
+  | 'cobrancaMensal'
+  | 'lembreteMensalidade'
+  | 'lembreteEvento'
+  | 'validadeRegistro'
+  | 'resumoSemanal';
+
+export type SegmentoAviso =
+  | 'todosResponsaveis'
+  | 'chefes'
+  | 'responsaveisRamo'
+  | 'responsaveisEmAtraso'
+  | 'convidadosEvento';
+
+/** Destino de um aviso 'texto': JID de grupo/canal ou segmento de pessoas (envio individual). */
+export type DestinoAviso =
+  | { tipo: 'grupoPais' | 'grupoChefia' }
+  | { tipo: 'canal'; nome: string }
+  | { tipo: 'jid'; jid: string }
+  | { tipo: 'segmento'; segmento: SegmentoAviso; ramo?: string; eventoId?: string };
+
+export type RecorrenciaAviso =
+  | { tipo: 'unico'; em: Timestamp }
+  | { tipo: 'diario'; hora: string }
+  | { tipo: 'semanal'; diaSemana: number; hora: string }
+  | { tipo: 'mensal'; diaMes: number; hora: string };
+
+export interface Aviso {
+  /** true = rotina de sistema (seed); pode pausar/reagendar, nunca remover. */
+  sistema: boolean;
+  titulo: string;
+  ativo: boolean;
+  tipo: TipoAviso;
+  /** Template com placeholders {{chave}} — obrigatório para tipo 'texto'. */
+  template?: string;
+  /** Parâmetros do gerador de sistema (ex.: { marcos: [7,1] } no lembreteEvento). */
+  params?: Record<string, unknown> | null;
+  /** Só usado por tipo 'texto' — rotinas de sistema têm roteamento interno. */
+  destino?: DestinoAviso;
+  recorrencia: RecorrenciaAviso;
+  /** Próximo disparo; null = ainda não calculado (dispatcher preenche). */
+  proximoEnvioEm?: Timestamp | null;
+  ultimoEnvioEm?: Timestamp;
+  criadoEm: Timestamp;
+}
+
 export interface ChatMessage {
   role: 'user' | 'model';
   text: string;

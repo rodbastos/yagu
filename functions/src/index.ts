@@ -9,11 +9,8 @@ export { evolutionWebhook } from './whatsapp/webhook';
 // Fila de envio com rate limiting
 export { sendWhatsappTask } from './tasks/sendWhatsapp';
 
-// Rotinas agendadas
-export { cobrancaMensal } from './cron/cobrancaMensal';
-export { lembretesDiarios } from './cron/lembretes';
-export { avisoValidadeRegistro } from './cron/validadeRegistro';
-export { resumoSemanalChefia } from './cron/resumoChefia';
+// Rotinas agendadas — dispatcher único; rotinas e avisos vivem na coleção `avisos`
+export { avisosAgendados } from './cron/avisosAgendados';
 
 // Callables do painel admin
 export {

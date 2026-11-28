@@ -9,6 +9,7 @@ const nav = [
   { to: '/mensalidades', label: 'Mensalidades' },
   { to: '/eventos', label: 'Eventos' },
   { to: '/interessados', label: 'Interessados' },
+  { to: '/avisos', label: 'Avisos' },
   { to: '/config', label: 'Configurações' },
 ];
 

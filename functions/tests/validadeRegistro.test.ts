@@ -5,7 +5,7 @@ import {
   formatarData,
   parseDataRegistro,
   prazoValidade,
-} from '../src/cron/validadeRegistro';
+} from '../src/avisos/registro';
 
 const base = new Date(2026, 10, 27); // 27/11/2026
 

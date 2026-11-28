@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
 import { Layout } from './components/Layout';
+import { Avisos } from './pages/Avisos';
 import { Config } from './pages/Config';
 import { Dashboard } from './pages/Dashboard';
 import { Eventos } from './pages/Eventos';
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="/mensalidades" element={<Mensalidades />} />
           <Route path="/eventos" element={<Eventos />} />
           <Route path="/interessados" element={<Interessados />} />
+          <Route path="/avisos" element={<Avisos />} />
           <Route path="/config" element={<Config />} />
         </Routes>
       </Layout>

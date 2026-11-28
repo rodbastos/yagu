@@ -25,6 +25,9 @@ service cloud.firestore {
     match /interessados/{doc} {
       allow read, write: if isAdmin();
     }
+    match /avisos/{doc} {
+      allow read, write: if isAdmin();
+    }
 
     // Configurações do grupo (chave Pix, JIDs, FAQ): leitura p/ admin; escrita p/ admin.
     match /config/{doc} {

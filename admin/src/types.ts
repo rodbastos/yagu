@@ -83,6 +83,51 @@ export interface CanalBroadcast {
   uso?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Avisos agendados — espelho de functions/src/firestore.ts
+// ---------------------------------------------------------------------------
+
+export type TipoAviso =
+  | 'texto'
+  | 'cobrancaMensal'
+  | 'lembreteMensalidade'
+  | 'lembreteEvento'
+  | 'validadeRegistro'
+  | 'resumoSemanal';
+
+export type SegmentoAviso =
+  | 'todosResponsaveis'
+  | 'chefes'
+  | 'responsaveisRamo'
+  | 'responsaveisEmAtraso'
+  | 'convidadosEvento';
+
+export type DestinoAviso =
+  | { tipo: 'grupoPais' | 'grupoChefia' }
+  | { tipo: 'canal'; nome: string }
+  | { tipo: 'jid'; jid: string }
+  | { tipo: 'segmento'; segmento: SegmentoAviso; ramo?: string; eventoId?: string };
+
+export type RecorrenciaAviso =
+  | { tipo: 'unico'; em: Timestamp }
+  | { tipo: 'diario'; hora: string }
+  | { tipo: 'semanal'; diaSemana: number; hora: string }
+  | { tipo: 'mensal'; diaMes: number; hora: string };
+
+export interface Aviso {
+  sistema: boolean;
+  titulo: string;
+  ativo: boolean;
+  tipo: TipoAviso;
+  template?: string | null;
+  params?: Record<string, unknown> | null;
+  destino?: DestinoAviso | null;
+  recorrencia: RecorrenciaAviso;
+  proximoEnvioEm?: Timestamp | null;
+  ultimoEnvioEm?: Timestamp | null;
+  criadoEm: Timestamp;
+}
+
 export interface AppConfig {
   nomeGrupo: string;
   chavePix: string;

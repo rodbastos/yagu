@@ -5,7 +5,7 @@ import { db, findOrCreateResponsavel, Inscrito, Mensalidade, normalizarTelefone,
 import { getConfig } from '../firestore';
 import { gerarOuAtualizarPix, enviarCobrancaPix } from '../payments/cobranca';
 import { adicionarChefes, adicionarConvidados, enviarConvitesPendentes } from '../payments/convites';
-import { parseDataRegistro } from '../cron/validadeRegistro';
+import { parseDataRegistro } from '../avisos/registro';
 
 function assertAdmin(req: CallableRequest): void {
   if (!req.auth?.token?.admin) {
