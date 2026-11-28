@@ -1,10 +1,11 @@
 import { loginGoogle } from '../auth';
+import { Logo } from '../components/Logo';
 
 export function Login() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-emerald-950">
       <div className="w-80 rounded-xl bg-white p-8 text-center shadow-lg">
-        <div className="text-4xl">🐆</div>
+        <Logo size={56} className="mx-auto" />
         <h1 className="mt-2 text-xl font-bold text-slate-800">Yagu Admin</h1>
         <p className="mt-1 text-sm text-slate-500">
           Painel do Grupo Escoteiro — acesso restrito à chefia.
