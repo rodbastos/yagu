@@ -1,4 +1,5 @@
 import { AppConfig, Persona } from '../../firestore';
+import { TIMEZONE } from '../../config';
 import { promptChefia } from './chefia';
 import { promptCurioso } from './curioso';
 import { promptJovem } from './jovem';
@@ -19,7 +20,14 @@ export interface PromptContext {
 }
 
 export function buildSystemPrompt(persona: Persona, ctx: PromptContext): string {
-  return builders[persona](ctx);
+  const hoje = new Date().toLocaleDateString('pt-BR', {
+    timeZone: TIMEZONE,
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+  return `${builders[persona](ctx)}\n\nData atual: ${hoje}.`;
 }
 
 export { promptChefia, promptCurioso, promptJovem, promptResponsavel };
